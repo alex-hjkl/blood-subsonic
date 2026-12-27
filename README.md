@@ -25,7 +25,7 @@ Requires **Blood 0.0.25+** (and Clang 16+ for native builds).
 Add `blood-subsonic` to your Blood project with `blood pkg add`:
 
 ```sh
-blood pkg add github:<owner>/blood-subsonic@v0.1.0
+blood pkg add github:alex-hjkl/blood-subsonic@v0.1.0
 blood pkg lock
 ```
 
