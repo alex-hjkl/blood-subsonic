@@ -1,0 +1,60 @@
+/// Internet radio station endpoints (`getInternetRadioStations`,
+/// `createInternetRadioStation`, `updateInternetRadioStation`, `deleteInternetRadioStation`).
+namespace subsonic
+
+/// Returns all configured internet radio stations (`getInternetRadioStations`).
+pub fn Client.get_internet_radio_stations(
+    c: Client,
+) -> Vec<InternetRadioStation> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getInternetRadioStations", [])?
+    let out: Vec<InternetRadioStation> = []
+    if raw.body.get_view("internetRadioStations") is .Some(wrapper) {
+        json_for_each_item(wrapper, "internetRadioStation", { item =>
+            if item.is_object() {
+                out.push(decode_radio_station(item))
+            }
+        })
+    }
+    out
+}
+
+/// Adds a new internet radio station (`createInternetRadioStation`).
+pub fn Client.create_internet_radio_station(
+    c: Client,
+    stream_url: str,
+    name: str,
+    home_page_url: Option<str>,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [
+        Param.new("streamUrl", stream_url),
+        Param.new("name", name),
+    ]
+    push_param_opt_str(mut params, "homepageUrl", home_page_url)
+    let _ = c.call_raw("createInternetRadioStation", params.view_of())?
+}
+
+/// Updates an existing internet radio station (`updateInternetRadioStation`).
+pub fn Client.update_internet_radio_station(
+    c: Client,
+    id: str,
+    stream_url: str,
+    name: str,
+    home_page_url: Option<str>,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [
+        Param.new("id", id),
+        Param.new("streamUrl", stream_url),
+        Param.new("name", name),
+    ]
+    push_param_opt_str(mut params, "homepageUrl", home_page_url)
+    let _ = c.call_raw("updateInternetRadioStation", params.view_of())?
+}
+
+/// Deletes an internet radio station (`deleteInternetRadioStation`).
+pub fn Client.delete_internet_radio_station(
+    c: Client,
+    id: str,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let _ = c.call_raw("deleteInternetRadioStation", params.view_of())?
+}

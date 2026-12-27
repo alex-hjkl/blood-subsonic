@@ -41,6 +41,14 @@ pub struct SavePlayQueueOptions {
     pub position_ms: Option<u64> = .None,
 }
 
+/// Parameters for [[Client.save_play_queue_by_index]] (OpenSubsonic).
+@derive(std.Eq)
+pub struct SavePlayQueueByIndexOptions {
+    pub song_ids: Vec<str> = [],
+    pub current_index: Option<u64> = .None,
+    pub position_ms: Option<u64> = .None,
+}
+
 priv fn build_star_params(target: StarTarget) -> Vec<Param> fails { Error } {
     if target.song_ids.is_empty() && target.album_ids.is_empty() && target.artist_ids.is_empty() {
         fail Error.InvalidConfig { detail: "star/unstar requires at least one song, album, or artist ID" }
@@ -133,4 +141,31 @@ pub fn Client.save_play_queue(
     push_param_opt_str(mut params, "current", options.current)
     push_param_opt_u64(mut params, "position", options.position_ms)
     let _ = c.call_raw("savePlayQueue", params.view_of())?
+}
+
+/// Returns the user's saved play queue addressed by 0-based index, or `.None` if none is stored
+/// (`getPlayQueueByIndex`, OpenSubsonic).
+pub fn Client.get_play_queue_by_index(
+    c: Client,
+) -> Option<PlayQueueByIndex> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getPlayQueueByIndex", [])?
+    match raw.body.get_view("playQueueByIndex") {
+        .Some(v) => if v.is_object() { .Some(decode_play_queue_by_index(v)) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Saves the user's play queue using a 0-based `current_index` (`savePlayQueueByIndex`,
+/// OpenSubsonic), allowing duplicate tracks in the queue.
+pub fn Client.save_play_queue_by_index(
+    c: Client,
+    options: SavePlayQueueByIndexOptions,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = []
+    for i in 0..options.song_ids.len() {
+        params.push(Param.new("id", options.song_ids[i]))
+    }
+    push_param_opt_u64(mut params, "currentIndex", options.current_index)
+    push_param_opt_u64(mut params, "position", options.position_ms)
+    let _ = c.call_raw("savePlayQueueByIndex", params.view_of())?
 }

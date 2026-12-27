@@ -1,0 +1,83 @@
+/// Public share link endpoints (`getShares`, `createShare`, `updateShare`, `deleteShare`).
+namespace subsonic
+
+/// Parameters for [[Client.create_share]].
+@derive(std.Eq)
+pub struct CreateShareOptions {
+    /// Song, album, or playlist IDs to include in the share (at least one required).
+    pub ids: Vec<str> = [],
+    pub description: Option<str> = .None,
+    /// Optional expiration timestamp as Unix epoch milliseconds.
+    pub expires_ms: Option<u64> = .None,
+}
+
+/// Parameters for [[Client.update_share]].
+@derive(std.Eq)
+pub struct UpdateShareOptions {
+    pub id: str,
+    pub description: Option<str> = .None,
+    /// Optional expiration timestamp as Unix epoch milliseconds (`0` removes expiration).
+    pub expires_ms: Option<u64> = .None,
+}
+
+/// Returns all shares visible to the authenticated user (`getShares`).
+pub fn Client.get_shares(
+    c: Client,
+) -> Vec<Share> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getShares", [])?
+    let out: Vec<Share> = []
+    if raw.body.get_view("shares") is .Some(wrapper) {
+        json_for_each_item(wrapper, "share", { item =>
+            if item.is_object() {
+                out.push(decode_share(item))
+            }
+        })
+    }
+    out
+}
+
+/// Creates a public share link for one or more songs, albums, or playlists (`createShare`).
+pub fn Client.create_share(
+    c: Client,
+    options: CreateShareOptions,
+) -> Option<Share> needs { http.Client, std.sys.Random } fails { Error } {
+    if options.ids.is_empty() {
+        fail Error.InvalidConfig { detail: "create_share requires at least one ID" }
+    }
+    let params: Vec<Param> = []
+    for i in 0..options.ids.len() {
+        params.push(Param.new("id", options.ids[i]))
+    }
+    push_param_opt_str(mut params, "description", options.description)
+    push_param_opt_u64(mut params, "expires", options.expires_ms)
+    let raw: RawResponse = c.call_raw("createShare", params.view_of())?
+    let found: Option<Share> = .None
+    if raw.body.get_view("shares") is .Some(wrapper) {
+        json_for_each_item(wrapper, "share", { item =>
+            if found.is_none() && item.is_object() {
+                found = .Some(decode_share(item))
+            }
+        })
+    }
+    found
+}
+
+/// Updates the description and/or expiration time of an existing share (`updateShare`).
+pub fn Client.update_share(
+    c: Client,
+    options: UpdateShareOptions,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", options.id)]
+    push_param_opt_str(mut params, "description", options.description)
+    push_param_opt_u64(mut params, "expires", options.expires_ms)
+    let _ = c.call_raw("updateShare", params.view_of())?
+}
+
+/// Deletes an existing share (`deleteShare`).
+pub fn Client.delete_share(
+    c: Client,
+    id: str,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let _ = c.call_raw("deleteShare", params.view_of())?
+}

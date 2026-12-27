@@ -1,0 +1,44 @@
+/// Playback bookmark endpoints (`getBookmarks`, `createBookmark`, `deleteBookmark`).
+namespace subsonic
+
+/// Returns all playback bookmarks for the authenticated user (`getBookmarks`).
+pub fn Client.get_bookmarks(
+    c: Client,
+) -> Vec<Bookmark> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getBookmarks", [])?
+    let out: Vec<Bookmark> = []
+    if raw.body.get_view("bookmarks") is .Some(wrapper) {
+        json_for_each_item(wrapper, "bookmark", { item =>
+            if item.is_object() {
+                out.push(decode_bookmark(item))
+            }
+        })
+    }
+    out
+}
+
+/// Creates or updates a playback bookmark for `id` at `position_ms` (`createBookmark`).
+pub fn Client.create_bookmark(
+    c: Client,
+    id: str,
+    position_ms: u64,
+    comment: Option<str>,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let pos_str: str = ""
+    std.text.push_u64(mut pos_str, position_ms)
+    let params: Vec<Param> = [
+        Param.new("id", id),
+        Param.new("position", pos_str),
+    ]
+    push_param_opt_str(mut params, "comment", comment)
+    let _ = c.call_raw("createBookmark", params.view_of())?
+}
+
+/// Deletes the playback bookmark for `id` (`deleteBookmark`).
+pub fn Client.delete_bookmark(
+    c: Client,
+    id: str,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let _ = c.call_raw("deleteBookmark", params.view_of())?
+}

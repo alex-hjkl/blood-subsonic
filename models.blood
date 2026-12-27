@@ -319,6 +319,51 @@ pub struct PlayQueue {
     pub entries: Vec<Song> = [],
 }
 
+/// Saved server-side play queue addressed by 0-based index (`getPlayQueueByIndex`, OpenSubsonic).
+@derive(std.Eq, std.Show)
+pub struct PlayQueueByIndex {
+    pub current_index: Option<u64> = .None,
+    pub position_ms: Option<u64> = .None,
+    pub username: Option<str> = .None,
+    pub changed: Option<str> = .None,
+    pub changed_by: Option<str> = .None,
+    pub entries: Vec<Song> = [],
+}
+
+/// Playback position bookmark for a track or audiobook (`getBookmarks`).
+@derive(std.Eq, std.Show)
+pub struct Bookmark {
+    pub position_ms: u64 = 0u64,
+    pub username: Option<str> = .None,
+    pub comment: Option<str> = .None,
+    pub created: Option<str> = .None,
+    pub changed: Option<str> = .None,
+    pub entry: Song,
+}
+
+/// Internet radio station entry (`getInternetRadioStations`).
+@derive(std.Eq, std.Show)
+pub struct InternetRadioStation {
+    pub id: str,
+    pub name: str = "",
+    pub stream_url: str = "",
+    pub home_page_url: Option<str> = .None,
+}
+
+/// Public share link created on the server (`getShares`, `createShare`).
+@derive(std.Eq, std.Show)
+pub struct Share {
+    pub id: str,
+    pub url: str = "",
+    pub description: Option<str> = .None,
+    pub username: Option<str> = .None,
+    pub created: Option<str> = .None,
+    pub expires: Option<str> = .None,
+    pub last_visited: Option<str> = .None,
+    pub visit_count: u64 = 0u64,
+    pub entries: Vec<Song> = [],
+}
+
 // --- Decoders ---
 
 priv fn decode_extension(v: std.json.Value) -> OpenSubsonicExtension {
@@ -723,6 +768,55 @@ priv fn decode_play_queue(v: std.json.Value) -> PlayQueue {
         username: json_str(v, "username"),
         changed: json_str(v, "changed"),
         changed_by: json_str(v, "changedBy"),
+        entries: decode_song_list(v, "entry"),
+    }
+}
+
+priv fn decode_play_queue_by_index(v: std.json.Value) -> PlayQueueByIndex {
+    PlayQueueByIndex {
+        current_index: json_u64(v, "currentIndex"),
+        position_ms: json_u64(v, "position"),
+        username: json_str(v, "username"),
+        changed: json_str(v, "changed"),
+        changed_by: json_str(v, "changedBy"),
+        entries: decode_song_list(v, "entry"),
+    }
+}
+
+priv fn decode_bookmark(v: std.json.Value) -> Bookmark {
+    let entry: Song = match v.get_view("entry") {
+        .Some(e) => decode_song(e),
+        .None => Song { id: "" },
+    }
+    Bookmark {
+        position_ms: json_u64(v, "position") ?? 0u64,
+        username: json_str(v, "username"),
+        comment: json_str(v, "comment"),
+        created: json_str(v, "created"),
+        changed: json_str(v, "changed"),
+        entry,
+    }
+}
+
+priv fn decode_radio_station(v: std.json.Value) -> InternetRadioStation {
+    InternetRadioStation {
+        id: json_str_or_empty(v, "id"),
+        name: json_str_or_empty(v, "name"),
+        stream_url: json_str_or_empty(v, "streamUrl"),
+        home_page_url: json_str(v, "homePageUrl"),
+    }
+}
+
+priv fn decode_share(v: std.json.Value) -> Share {
+    Share {
+        id: json_str_or_empty(v, "id"),
+        url: json_str_or_empty(v, "url"),
+        description: json_str(v, "description"),
+        username: json_str(v, "username"),
+        created: json_str(v, "created"),
+        expires: json_str(v, "expires"),
+        last_visited: json_str(v, "lastVisited"),
+        visit_count: json_u64(v, "visitCount") ?? 0u64,
         entries: decode_song_list(v, "entry"),
     }
 }

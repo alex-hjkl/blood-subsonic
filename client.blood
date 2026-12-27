@@ -336,6 +336,7 @@ pub linear struct MediaStream {
     pub status: u16,
     pub content_type: Option<str>,
     pub content_length: Option<u64>,
+    pub content_range: Option<str>,
     priv endpoint: str,
     priv body: http.BodyHandle,
 }
@@ -401,6 +402,7 @@ priv fn open_binary_stream(
     endpoint: str,
     params: [Param],
     timeout: http.ClientTimeout,
+    range_header: Option<str>,
 ) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
     let url: str = c.build_url(endpoint, params, false)?
     let req: http.ClientRequest = c.configure_request(
@@ -410,6 +412,13 @@ priv fn open_binary_stream(
         c.max_response_bytes,
         endpoint,
     )?
+    if range_header is .Some(range_val) {
+        req = try {
+            req.with_header("Range", range_val)?
+        } catch {
+            err => fail Error.InvalidConfig { detail: "invalid Range header: ${std.text.show(err)}" },
+        }
+    }
     let opened: http.OpenedResponse = try {
         http.Client.open(req)?
     } catch {
@@ -429,10 +438,12 @@ priv fn open_binary_stream(
         fail Error.Decode { detail: "expected binary stream, got JSON envelope", endpoint: endpoint.clone() }
     }
     let cl: Option<u64> = parse_content_length(headers.get("content-length"))
+    let cr: Option<str> = headers.get("content-range")
     MediaStream {
         status,
         content_type: ct,
         content_length: cl,
+        content_range: cr,
         endpoint: endpoint.clone(),
         body,
     }

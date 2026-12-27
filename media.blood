@@ -1,6 +1,27 @@
 /// Streaming, download, and cover art URL builders and binary fetchers.
 namespace subsonic
 
+/// Inclusive HTTP byte range (`Range: bytes=<start>-<end?>`) for seeking in raw audio streams.
+@derive(std.Eq, std.Show, Copy)
+pub struct ByteRange {
+    pub start: u64,
+    pub end: Option<u64> = .None,
+}
+
+/// Formats `r` as an HTTP `Range` header value, validating that `end >= start` when present.
+priv fn ByteRange.to_header_value(r: ByteRange) -> str fails { Error } {
+    let out: str = "bytes="
+    std.text.push_u64(mut out, r.start)
+    out.push("-")
+    if r.end is .Some(end_byte) {
+        if end_byte < r.start {
+            fail Error.InvalidConfig { detail: "byte range end ($end_byte) must be >= start (${r.start})" }
+        }
+        std.text.push_u64(mut out, end_byte)
+    }
+    out
+}
+
 /// Optional transcoding and playback parameters for `/rest/stream`.
 @derive(std.Eq)
 pub struct StreamOptions {
@@ -12,6 +33,8 @@ pub struct StreamOptions {
     pub time_offset: Option<u64> = .None,
     /// Whether the server should estimate `Content-Length` when transcoding.
     pub estimate_content_length: Option<bool> = .None,
+    /// Optional HTTP `Range` header for byte-level seeking in [[Client.open_stream]].
+    pub range: Option<ByteRange> = .None,
 }
 
 priv fn build_stream_params(id: str, options: StreamOptions) -> Vec<Param> {
@@ -62,6 +85,10 @@ pub fn Client.open_stream(
     id: str,
     options: StreamOptions,
 ) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
+    let range_header: Option<str> = match options.range {
+        .Some(r) => .Some(r.to_header_value()?),
+        .None => .None,
+    }
     let params: Vec<Param> = build_stream_params(id, options)
     let stream_timeout: http.ClientTimeout = http.ClientTimeout {
         connect_ms: c.timeout.connect_ms,
@@ -69,7 +96,7 @@ pub fn Client.open_stream(
         total_ms: 0u64,
         idle_ms: c.timeout.idle_ms,
     }
-    open_binary_stream(c, "stream", params.view_of(), stream_timeout)?
+    open_binary_stream(c, "stream", params.view_of(), stream_timeout, range_header)?
 }
 
 /// Fetches cover artwork bytes (`/rest/getCoverArt`) into memory.
