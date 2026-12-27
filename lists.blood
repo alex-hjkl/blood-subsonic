@@ -1,0 +1,181 @@
+/// Album lists, random/genre songs, starred items, now playing, and ID3 search.
+namespace subsonic
+
+/// Ordering/filter strategy for [[Client.get_album_list2]].
+@derive(std.Eq, std.Show, Copy)
+pub enum AlbumListKind {
+    Random,
+    Newest,
+    Frequent,
+    Recent,
+    Starred,
+    AlphabeticalByName,
+    AlphabeticalByArtist,
+    ByYear,
+    ByGenre,
+    Highest,
+}
+
+priv fn AlbumListKind.wire_name(kind: AlbumListKind) -> str {
+    match kind {
+        .Random => "random",
+        .Newest => "newest",
+        .Frequent => "frequent",
+        .Recent => "recent",
+        .Starred => "starred",
+        .AlphabeticalByName => "alphabeticalByName",
+        .AlphabeticalByArtist => "alphabeticalByArtist",
+        .ByYear => "byYear",
+        .ByGenre => "byGenre",
+        .Highest => "highest",
+    }
+}
+
+/// Query options for [[Client.get_album_list2]].
+@derive(std.Eq)
+pub struct AlbumListOptions {
+    pub kind: AlbumListKind = .Newest,
+    pub size: Option<u64> = .None,
+    pub offset: Option<u64> = .None,
+    pub from_year: Option<i64> = .None,
+    pub to_year: Option<i64> = .None,
+    pub genre: Option<str> = .None,
+    pub music_folder_id: Option<str> = .None,
+}
+
+/// Query options for [[Client.get_random_songs]].
+@derive(std.Eq)
+pub struct RandomSongsOptions {
+    pub size: Option<u64> = .None,
+    pub genre: Option<str> = .None,
+    pub from_year: Option<i64> = .None,
+    pub to_year: Option<i64> = .None,
+    pub music_folder_id: Option<str> = .None,
+}
+
+/// Query options for [[Client.get_songs_by_genre]].
+@derive(std.Eq)
+pub struct GenreSongsOptions {
+    pub count: Option<u64> = .None,
+    pub offset: Option<u64> = .None,
+    pub music_folder_id: Option<str> = .None,
+}
+
+/// Query options for [[Client.search3]].
+@derive(std.Eq)
+pub struct SearchOptions {
+    pub artist_count: Option<u64> = .None,
+    pub artist_offset: Option<u64> = .None,
+    pub album_count: Option<u64> = .None,
+    pub album_offset: Option<u64> = .None,
+    pub song_count: Option<u64> = .None,
+    pub song_offset: Option<u64> = .None,
+    pub music_folder_id: Option<str> = .None,
+}
+
+/// Returns a list of albums ordered by `options.kind` (`getAlbumList2`).
+pub fn Client.get_album_list2(
+    c: Client,
+    options: AlbumListOptions,
+) -> Vec<Album> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("type", options.kind.wire_name())]
+    push_param_opt_u64(mut params, "size", options.size)
+    push_param_opt_u64(mut params, "offset", options.offset)
+    push_param_opt_i64(mut params, "fromYear", options.from_year)
+    push_param_opt_i64(mut params, "toYear", options.to_year)
+    push_param_opt_str(mut params, "genre", options.genre)
+    push_param_opt_str(mut params, "musicFolderId", options.music_folder_id)
+    let raw: RawResponse = c.call_raw("getAlbumList2", params.view_of())?
+    match raw.body.get_view("albumList2") {
+        .Some(v) => decode_album_list(v, "album"),
+        .None => [],
+    }
+}
+
+/// Returns random songs matching `options` (`getRandomSongs`).
+pub fn Client.get_random_songs(
+    c: Client,
+    options: RandomSongsOptions,
+) -> Vec<Song> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = []
+    push_param_opt_u64(mut params, "size", options.size)
+    push_param_opt_str(mut params, "genre", options.genre)
+    push_param_opt_i64(mut params, "fromYear", options.from_year)
+    push_param_opt_i64(mut params, "toYear", options.to_year)
+    push_param_opt_str(mut params, "musicFolderId", options.music_folder_id)
+    let raw: RawResponse = c.call_raw("getRandomSongs", params.view_of())?
+    match raw.body.get_view("randomSongs") {
+        .Some(v) => decode_song_list(v, "song"),
+        .None => [],
+    }
+}
+
+/// Returns songs matching `genre` (`getSongsByGenre`).
+pub fn Client.get_songs_by_genre(
+    c: Client,
+    genre: str,
+    options: GenreSongsOptions,
+) -> Vec<Song> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("genre", genre)]
+    push_param_opt_u64(mut params, "count", options.count)
+    push_param_opt_u64(mut params, "offset", options.offset)
+    push_param_opt_str(mut params, "musicFolderId", options.music_folder_id)
+    let raw: RawResponse = c.call_raw("getSongsByGenre", params.view_of())?
+    match raw.body.get_view("songsByGenre") {
+        .Some(v) => decode_song_list(v, "song"),
+        .None => [],
+    }
+}
+
+/// Returns starred artists, albums, and songs using ID3 tags (`getStarred2`).
+pub fn Client.get_starred2(
+    c: Client,
+    music_folder_id: Option<str>,
+) -> Starred2 needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = []
+    push_param_opt_str(mut params, "musicFolderId", music_folder_id)
+    let raw: RawResponse = c.call_raw("getStarred2", params.view_of())?
+    match raw.body.get_view("starred2") {
+        .Some(v) => decode_starred2(v),
+        .None => Starred2 {},
+    }
+}
+
+/// Returns tracks currently being played by users on the server (`getNowPlaying`).
+pub fn Client.get_now_playing(
+    c: Client,
+) -> Vec<NowPlayingEntry> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getNowPlaying", [])?
+    let out: Vec<NowPlayingEntry> = []
+    if raw.body.get_view("nowPlaying") is .Some(wrapper) {
+        json_for_each_item(wrapper, "entry", { item =>
+            if item.is_object() {
+                out.push(decode_now_playing_entry(item))
+            }
+        })
+    }
+    out
+}
+
+/// Searches artists, albums, and songs by ID3 tags (`search3`).
+///
+/// Pass `""` as `query` on OpenSubsonic/Navidrome servers to paginate all items.
+pub fn Client.search3(
+    c: Client,
+    query: str,
+    options: SearchOptions,
+) -> SearchResult3 needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("query", query)]
+    push_param_opt_u64(mut params, "artistCount", options.artist_count)
+    push_param_opt_u64(mut params, "artistOffset", options.artist_offset)
+    push_param_opt_u64(mut params, "albumCount", options.album_count)
+    push_param_opt_u64(mut params, "albumOffset", options.album_offset)
+    push_param_opt_u64(mut params, "songCount", options.song_count)
+    push_param_opt_u64(mut params, "songOffset", options.song_offset)
+    push_param_opt_str(mut params, "musicFolderId", options.music_folder_id)
+    let raw: RawResponse = c.call_raw("search3", params.view_of())?
+    match raw.body.get_view("searchResult3") {
+        .Some(v) => decode_search_result3(v),
+        .None => SearchResult3 {},
+    }
+}

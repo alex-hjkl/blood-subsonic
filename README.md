@@ -1,0 +1,183 @@
+# blood-subsonic
+
+A standalone, pure-Blood client library for the [OpenSubsonic](https://opensubsonic.netlify.app/docs/) and Subsonic REST APIs (used by [Navidrome](https://www.navidrome.org/), Gonic, Airsonic, and other self-hosted music servers).
+
+Designed for music players, CLI tools, and automation in Blood, with Navidrome compatibility as a practical priority while remaining independent of any UI framework or audio playback engine.
+
+## Features
+
+- **Pure Blood, minimal dependencies** — depends only on Blood's `std` and built-in `http` package.
+- **Idiomatic Blood effects** — all I/O flows through `http.Client` and salt generation through `std.sys.Random`, making every workflow deterministic and testable without external servers.
+- **Credential safety by design** — passwords and API keys are stored in `std.Redacted<str>`, `Show` never prints secrets, temporary password buffers are zeroized after MD5 hashing, and all URLs recorded in `subsonic.Error` have `p`, `t`, `s`, and `apiKey` automatically redacted.
+- **Multiple authentication modes** — recommended salted MD5 token (`Auth.token`), OpenSubsonic API key (`Auth.api_key`), legacy hex-encoded password (`Auth.legacy_password`), and unauthenticated discovery (`Auth.Anonymous`).
+- **GET & OpenSubsonic `formPost`** — switch to `RequestMethod.PostForm` to send credentials and large parameter lists in `application/x-www-form-urlencoded` POST bodies.
+- **Resilient JSON decoding** — tolerates real-world server differences (omitted optional fields, explicit `null`s, stringified integers, omitted empty arrays, and single-item objects where arrays are expected) plus OpenSubsonic/Navidrome extensions (ReplayGain, multi-artist tags, contributors, bit depth / sampling rate, structured lyrics).
+- **Streaming & artwork** — build signed URLs (`stream_url`, `cover_art_url`, `download_url`) for external playback engines, fetch cover art into memory (`fetch_cover_art`), or stream audio incrementally with Blood's linear `MediaStream` handle (`open_stream`) so connections can never leak.
+- **Extensible** — call any newer or server-specific endpoint via `Client.call_raw` and `Client.build_url`.
+
+> [!NOTE]
+> Blood's pre-alpha `std.crypto` and `pkg/tls` / `pkg/http` are currently unaudited upstream. Keep that in mind when evaluating transport security for production deployments.
+
+## Installation
+
+Add `blood-subsonic` to your Blood project with `blood pkg add`:
+
+```sh
+blood pkg add github:<owner>/blood-subsonic@v0.1.0
+blood pkg lock
+```
+
+Or reference a local checkout in `package.blood`:
+
+```blood
+Package {
+    name: "my_player"
+    deps: [
+        Dep { name: "subsonic", source: .Path { path: "../blood-subsonic" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+## Quick Start
+
+```blood
+namespace my_player
+
+pub fn main() fails { subsonic.Error, std.sys.IoError } {
+    provide { http.Client.Host } {
+        let client: subsonic.Client = subsonic.Client.connect(
+            "https://music.example.com",
+            "alice",
+            "my-password",
+        )?
+
+        let server: subsonic.ServerInfo = client.ping()?
+        std.sys.Stdio.write_out("Server: ${server.server_type ?? "subsonic"} (API ${server.version})\n")?
+
+        let results: subsonic.SearchResult3 = client.search3("Radiohead", subsonic.SearchOptions {
+            album_count: .Some(10u64),
+            song_count: .Some(20u64),
+        })?
+
+        for i in 0..results.songs.len() {
+            let song = results.songs[i]
+            let url: str = client.stream_url(song.id, subsonic.StreamOptions {
+                format: .Some("opus"),
+                max_bit_rate: .Some(192u64),
+            })?
+            std.sys.Stdio.write_out("${song.title} -> ${subsonic.redact_url(url)}\n")?
+        }
+    }
+}
+```
+
+### Connecting to a Local / LAN Server (e.g. `http://127.0.0.1:4533`)
+
+Blood's `http.Client.Host` fails closed on cleartext `http://` and private RFC 6890 IP addresses by default. For local or LAN Navidrome instances, provide `http.ClientFetch` (or `http.Client.Reactor`) with explicit opt-in:
+
+```blood
+provide {
+    std.sys.Host,
+    http.DnsLookup,
+    http.ClientFetch(http.ClientFetchConfig {
+        allow_http: true,
+        allow_private_ips: true,
+    }),
+} {
+    let client = subsonic.Client.connect("http://127.0.0.1:4533", "alice", "sesame")?
+    let info = client.ping()?
+}
+```
+
+## Configuration & Authentication
+
+```blood
+let client = subsonic.Client.new(subsonic.Config {
+    base_url: "https://music.example.com",
+    auth: subsonic.Auth.api_key("nd-api-key"), // or Auth.token(user, pass)
+    client_name: "my-desktop-player",
+    request_method: .PostForm,                 // OpenSubsonic formPost extension
+    timeout: http.ClientTimeout {
+        connect_ms: 5_000,
+        headers_ms: 15_000,
+        total_ms: 30_000,
+        idle_ms: 15_000,
+    },
+    user_agent: .Some("my-desktop-player/1.0"),
+})?
+```
+
+## Streaming Audio Without Buffering
+
+`Client.open_stream` returns a `linear` `MediaStream` handle. Blood's compiler enforces that `stream.close()` is called on every control-flow path (including early `?` exits via `defer`):
+
+```blood
+let stream: subsonic.MediaStream = client.open_stream(song.id, subsonic.StreamOptions {})?
+defer stream.close()
+loop {
+    let chunk: http.ClientBodyChunk = stream.read_chunk(16_384u64)?
+    // Feed chunk.data to your audio decoder
+    if chunk.done { break }
+}
+```
+
+## Calling Custom or Future OpenSubsonic Endpoints
+
+```blood
+let raw: subsonic.RawResponse = client.call_raw(
+    "getInternetRadioStations",
+    [],
+)?
+// Inspect raw.body (std.json.Value) and raw.server (subsonic.ServerInfo)
+```
+
+## Supported Endpoints
+
+| Category | Methods |
+|---|---|
+| **System & Discovery** | `ping`, `get_open_subsonic_extensions`, `supports_extension`, `get_license`, `get_scan_status`, `start_scan`, `get_user` |
+| **Browsing** | `get_music_folders`, `get_genres`, `get_artists`, `get_artist`, `get_artist_info2`, `get_album`, `get_album_info2`, `get_song`, `get_top_songs`, `get_similar_songs2`, `get_lyrics_by_song_id`, `get_music_directory` |
+| **Lists & Search** | `get_album_list2`, `get_random_songs`, `get_songs_by_genre`, `get_starred2`, `get_now_playing`, `search3` |
+| **Playlists** | `get_playlists`, `get_playlist`, `create_playlist`, `update_playlist`, `delete_playlist` |
+| **Annotations & Playback** | `star`, `unstar`, `set_rating`, `scrobble`, `get_play_queue`, `save_play_queue` |
+| **Media & Artwork** | `stream_url`, `download_url`, `cover_art_url`, `open_stream`, `fetch_cover_art`, `fetch_download` |
+| **Extensibility** | `call_raw`, `build_url`, `build_url_with_salt` |
+
+## Error Handling
+
+All fallible client methods raise `subsonic.Error`:
+
+- `Error.InvalidConfig` — invalid URL, empty client name, rating outside `0..=5`, etc.
+- `Error.Api { code, message, endpoint }` — typed `ApiErrorCode` (`WrongCredentials`, `InvalidApiKey`, `DataNotFound`, `NotAuthorized`, etc.)
+- `Error.HttpStatus { status, endpoint, url }` — non-2xx HTTP status (URL redacted)
+- `Error.Timeout { phase, endpoint, url }` — connect, header, idle, or total timeout (URL redacted)
+- `Error.Cancelled { endpoint }` — structured task-scope cancellation
+- `Error.Transport { detail, endpoint, url, retryable }` — DNS, connect, TLS, or body-read failure (URL redacted)
+- `Error.Decode { detail, endpoint }` — invalid JSON or unexpected envelope shape
+- `Error.RandomFailed { detail }` — OS entropy failure while generating salt
+
+Helper predicates: `err.is_auth_error()`, `err.is_not_found()`, `err.is_timeout()`, `err.is_cancelled()`, `err.is_retryable()`.
+
+## Development & Testing
+
+```sh
+blood check
+blood lint
+blood test
+```
+
+Tests include:
+- **Deterministic unit tests** (`auth_tests.blood`, `models_tests.blood`, `client_tests.blood`) using `http.Client.Stub` and `std.sys.Random.Fixed`.
+- **End-to-end loopback HTTP integration tests** (`integration_tests.blood`) running an in-process mock OpenSubsonic/Navidrome server on `127.0.0.1:0` via `http.BoundServer`.
+
+See [examples/browse_cli/main.blood](examples/browse_cli/main.blood) for a complete runnable CLI example.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

@@ -1,0 +1,240 @@
+/// Resilient `std.json.Value` helpers that tolerate real-world Subsonic/OpenSubsonic
+/// server quirks (omitted fields, explicit `null`, stringified integers, and single-item
+/// objects returned where an array is expected).
+namespace subsonic
+
+/// Parses the Subsonic JSON envelope (`{"subsonic-response": {...}}`), checks `status`,
+/// and maps `status: "failed"` into `Error.Api`.
+priv fn parse_subsonic_envelope(bytes: [u8], endpoint: str) -> RawResponse fails { Error } {
+    let root: std.json.Value = try {
+        std.json.Value.parse_bytes(bytes)?
+    } catch {
+        std.json.Bad { at, field, expected, .. } =>
+            fail Error.Decode {
+                detail: "invalid JSON at byte $at (field '$field', expected $expected)",
+                endpoint: endpoint.clone(),
+            },
+    }
+    let body_view: view std.json.Value = match root.get_view("subsonic-response") {
+        .Some(v) => v,
+        .None => fail Error.Decode { detail: "missing 'subsonic-response' root object", endpoint: endpoint.clone() },
+    }
+    if !body_view.is_object() {
+        fail Error.Decode { detail: "'subsonic-response' must be a JSON object", endpoint: endpoint.clone() }
+    }
+    let status: str = json_str(body_view, "status") ?? ""
+    let version: str = json_str(body_view, "version") ?? ""
+    if status == "failed" {
+        match body_view.get_view("error") {
+            .Some(err_obj) => {
+                let raw_code: i64 = json_i64(err_obj, "code") ?? 0
+                let msg: str = json_str(err_obj, "message") ?? "unknown server error"
+                fail Error.Api {
+                    code: ApiErrorCode.from_i64(raw_code),
+                    message: msg,
+                    endpoint: endpoint.clone(),
+                }
+            },
+            .None => fail Error.Api {
+                code: .Generic,
+                message: "request failed without error details",
+                endpoint: endpoint.clone(),
+            },
+        }
+    }
+    if status != "ok" {
+        fail Error.Decode {
+            detail: "unexpected subsonic-response status '$status'",
+            endpoint: endpoint.clone(),
+        }
+    }
+    let server: ServerInfo = ServerInfo {
+        status,
+        version,
+        server_type: json_str(body_view, "type"),
+        server_version: json_str(body_view, "serverVersion"),
+        open_subsonic: json_bool(body_view, "openSubsonic") ?? false,
+    }
+    RawResponse {
+        server,
+        body: body_view.to_owned(),
+    }
+}
+
+/// Extracts an optional string field (returns `.None` if absent or `null`, coerces numbers/bools
+/// if a quirky server emits them as non-strings for ID fields).
+priv fn json_str(obj: std.json.Value, key: str) -> Option<str> {
+    let v: view std.json.Value = match obj.get_view(key) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match v {
+        .Str { value } => .Some(value.clone()),
+        .Number { value } => .Some(value.text.clone()),
+        .Bool { value } => .Some(if value { "true" } else { "false" }),
+        .Null | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+/// Extracts a required string field or returns `""` if absent/null.
+priv fn json_str_or_empty(obj: std.json.Value, key: str) -> str {
+    json_str(obj, key) ?? ""
+}
+
+/// Extracts an optional boolean field (accepts JSON booleans and `"true"`/`"false"` strings).
+priv fn json_bool(obj: std.json.Value, key: str) -> Option<bool> {
+    let v: view std.json.Value = match obj.get_view(key) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match v {
+        .Bool { value } => .Some(value),
+        .Str { value } => {
+            if value == "true" { .Some(true) }
+            else if value == "false" { .Some(false) }
+            else { .None }
+        },
+        .Null | .Number { .. } | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+/// Extracts an optional `u64` field (accepts JSON unsigned integers and numeric strings).
+priv fn json_u64(obj: std.json.Value, key: str) -> Option<u64> {
+    let v: view std.json.Value = match obj.get_view(key) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match v {
+        .Number { .. } => v.as_u64(),
+        .Str { value } => try { .Some(std.num.parse_u64(value.trim())?) } catch {
+            std.Malformed { .. } => .None,
+            std.Overflow { .. } => .None,
+        },
+        .Null | .Bool { .. } | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+/// Extracts an optional `i64` field (accepts JSON signed integers and numeric strings).
+priv fn json_i64(obj: std.json.Value, key: str) -> Option<i64> {
+    let v: view std.json.Value = match obj.get_view(key) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match v {
+        .Number { .. } => v.as_i64(),
+        .Str { value } => try { .Some(std.num.parse_i64(value.trim())?) } catch {
+            std.Malformed { .. } => .None,
+            std.Overflow { .. } => .None,
+        },
+        .Null | .Bool { .. } | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+/// Extracts an optional `f64` field (accepts JSON numbers and numeric strings).
+priv fn json_f64(obj: std.json.Value, key: str) -> Option<f64> {
+    let v: view std.json.Value = match obj.get_view(key) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match v {
+        .Number { .. } => v.as_f64(),
+        .Str { value } => try { .Some(std.num.parse_f64(value.trim())?) } catch {
+            std.Malformed { .. } => .None,
+        },
+        .Null | .Bool { .. } | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+/// Extracts an optional `u8` field clamped to valid `0..=255`.
+priv fn json_u8(obj: std.json.Value, key: str) -> Option<u8> {
+    match json_u64(obj, key) {
+        .Some(n) => if n <= 255u64 { .Some(n.to_u8()) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Iterates items of an array field `key` on `obj`. If the field is absent or `null`, calls `f`
+/// zero times. If a quirky XML-to-JSON server emitted a single non-array value instead of a
+/// 1-element array, invokes `f` once with that single value.
+priv fn json_for_each_item(
+    obj: std.json.Value,
+    key: str,
+    f: (std.json.Value) -> (),
+) {
+    let v: view std.json.Value = match obj.get_view(key) {
+        .Some(v) => v,
+        .None => return,
+    }
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                f(items[i])
+            }
+        },
+        .Null => (),
+        .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => f(v),
+    }
+}
+
+/// Extracts a `Vec<str>` from a JSON array of strings (tolerates absent, `null`, or single string).
+priv fn json_str_list(obj: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    json_for_each_item(obj, key, { item =>
+        match item {
+            .Str { value } => out.push(value.clone()),
+            _ => (),
+        }
+    })
+    out
+}
+
+/// Extracts a `Vec<u64>` from a JSON array of unsigned integers.
+priv fn json_u64_list(obj: std.json.Value, key: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    json_for_each_item(obj, key, { item =>
+        if item.as_u64() is .Some(n) {
+            out.push(n)
+        }
+    })
+    out
+}
+
+/// Helper to push an optional string parameter if `.Some`.
+priv fn push_param_opt_str(mut params: Vec<Param>, key: str, value: Option<str>) {
+    match value {
+        .Some(v) => params.push(Param.new(key, v)),
+        .None => (),
+    }
+}
+
+/// Helper to push an optional `u64` parameter formatted as decimal if `.Some`.
+priv fn push_param_opt_u64(mut params: Vec<Param>, key: str, value: Option<u64>) {
+    match value {
+        .Some(n) => {
+            let s: str = ""
+            std.text.push_u64(mut s, n)
+            params.push(Param.new(key, s))
+        },
+        .None => (),
+    }
+}
+
+/// Helper to push an optional `i64` parameter formatted as decimal if `.Some`.
+priv fn push_param_opt_i64(mut params: Vec<Param>, key: str, value: Option<i64>) {
+    match value {
+        .Some(n) => {
+            let s: str = ""
+            std.text.push_i64(mut s, n)
+            params.push(Param.new(key, s))
+        },
+        .None => (),
+    }
+}
+
+/// Helper to push an optional `bool` parameter (`"true"`/`"false"`) if `.Some`.
+priv fn push_param_opt_bool(mut params: Vec<Param>, key: str, value: Option<bool>) {
+    match value {
+        .Some(b) => params.push(Param.new(key, if b { "true" } else { "false" })),
+        .None => (),
+    }
+}

@@ -1,0 +1,138 @@
+/// Unit tests for authentication, MD5 salted tokens, URL normalization, and credential redaction.
+namespace subsonic
+
+test "compute_token matches the official Subsonic specification vector" {
+    // Official Subsonic API example: password="sesame", salt="c19b2d"
+    assert compute_token("sesame", "c19b2d") == "26719a1196d2a940705a59634eb18eab"
+}
+
+test "build_url generates deterministic salted tokens under Random.Fixed" {
+    provide { std.sys.Random.Fixed } {
+        let client: Client = Client.connect("https://music.example.com/", "alice", "sesame")?
+        let url1: str = client.build_url("ping", [], true)?
+        let url2: str = client.build_url("ping", [], true)?
+        assert url1 == url2
+        assert url1.starts_with("https://music.example.com/rest/ping?")
+        assert url1.contains("u=alice")
+        assert url1.contains("v=1.16.1")
+        assert url1.contains("c=blood-subsonic")
+        assert url1.contains("f=json")
+        assert url1.contains("&t=")
+        assert url1.contains("&s=")
+        assert !url1.contains("sesame")
+    }
+}
+
+test "build_url_with_salt produces exact Subsonic token query string" {
+    let client: Client = Client.connect("https://music.example.com", "alice", "sesame")?
+    let url: str = client.build_url_with_salt("ping", [], true, "c19b2d")
+    assert url == "https://music.example.com/rest/ping?u=alice&t=26719a1196d2a940705a59634eb18eab&s=c19b2d&v=1.16.1&c=blood-subsonic&f=json"
+}
+
+test "API key authentication sends apiKey without u/t/s" {
+    provide { std.sys.Random.Fixed } {
+        let client: Client = Client.new(Config {
+            base_url: "https://navidrome.local/subpath/",
+            auth: Auth.api_key("nd-secret-key-42"),
+            client_name: "desktop-player",
+        })?
+        let url: str = client.build_url("getArtists", [], true)?
+        assert url == "https://navidrome.local/subpath/rest/getArtists?apiKey=nd-secret-key-42&v=1.16.1&c=desktop-player&f=json"
+        assert !url.contains("&u=")
+        assert !url.contains("&t=")
+        assert !url.contains("&s=")
+    }
+}
+
+test "legacy password authentication hex-encodes password with enc: prefix" {
+    provide { std.sys.Random.Fixed } {
+        let client: Client = Client.new(Config {
+            base_url: "https://legacy.example.com/rest/",
+            auth: Auth.legacy_password("alice", "sesame"),
+            use_view_suffix: true,
+        })?
+        let url: str = client.build_url("ping", [], true)?
+        assert url == "https://legacy.example.com/rest/ping.view?u=alice&p=enc%3A736573616d65&v=1.16.1&c=blood-subsonic&f=json"
+    }
+}
+
+test "anonymous authentication omits credentials" {
+    provide { std.sys.Random.Fixed } {
+        let client: Client = Client.new(Config {
+            base_url: "http://127.0.0.1:4533",
+            auth: .Anonymous,
+        })?
+        let url: str = client.build_url("getOpenSubsonicExtensions", [], true)?
+        assert url == "http://127.0.0.1:4533/rest/getOpenSubsonicExtensions?v=1.16.1&c=blood-subsonic&f=json"
+    }
+}
+
+test "redact_url strips p, t, s, and apiKey while preserving safe params and fragments" {
+    let raw: str = "https://music.example.com/rest/stream?u=alice&t=deadbeef&s=123456&id=song-1&maxBitRate=320#frag"
+    assert redact_url(raw) == "https://music.example.com/rest/stream?u=alice&t=REDACTED&s=REDACTED&id=song-1&maxBitRate=320#frag"
+
+    let api_raw: str = "https://music.example.com/rest/ping?apiKey=supersecret&v=1.16.1&c=app"
+    assert redact_url(api_raw) == "https://music.example.com/rest/ping?apiKey=REDACTED&v=1.16.1&c=app"
+
+    let pw_raw: str = "https://music.example.com/rest/ping?u=bob&p=enc%3A736573616d65&f=json"
+    assert redact_url(pw_raw) == "https://music.example.com/rest/ping?u=bob&p=REDACTED&f=json"
+
+    assert redact_url("https://music.example.com/rest/ping") == "https://music.example.com/rest/ping"
+}
+
+test "Show on Auth, Config, Client, and Error never leaks secrets" {
+    let secret: str = "ultra-secret-password-999"
+    let api_secret: str = "api-key-secret-888"
+
+    let auth_tok: Auth = Auth.token("alice", secret)
+    assert !std.text.show(auth_tok).contains(secret)
+    assert std.text.show(auth_tok).contains("<REDACTED>")
+
+    let auth_key: Auth = Auth.api_key(api_secret)
+    assert !std.text.show(auth_key).contains(api_secret)
+    assert std.text.show(auth_key).contains("<REDACTED>")
+
+    let cfg: Config = Config {
+        base_url: "https://music.example.com",
+        auth: Auth.token("alice", secret),
+    }
+    assert !std.text.show(cfg).contains(secret)
+
+    let client: Client = Client.new(move cfg)?
+    assert !std.text.show(client).contains(secret)
+
+    let err: Error = Error.HttpStatus {
+        status: 500u16,
+        endpoint: "ping",
+        url: redact_url("https://music.example.com/rest/ping?u=alice&t=deadbeef&s=salt123"),
+    }
+    let rendered: str = std.text.show(err)
+    assert !rendered.contains("deadbeef")
+    assert !rendered.contains("salt123")
+    assert rendered.contains("REDACTED")
+}
+
+test "Client.new rejects invalid configuration" {
+    let empty_url = try Client.connect("", "alice", "pw")
+    assert empty_url.is_err()
+
+    let bad_scheme = try Client.connect("ftp://music.example.com", "alice", "pw")
+    assert bad_scheme.is_err()
+
+    let with_query = try Client.connect("https://music.example.com?foo=bar", "alice", "pw")
+    assert with_query.is_err()
+
+    let empty_client = try Client.new(Config {
+        base_url: "https://music.example.com",
+        auth: .Anonymous,
+        client_name: "   ",
+    })
+    assert empty_client.is_err()
+
+    let zero_limit = try Client.new(Config {
+        base_url: "https://music.example.com",
+        auth: .Anonymous,
+        max_response_bytes: 0u64,
+    })
+    assert zero_limit.is_err()
+}

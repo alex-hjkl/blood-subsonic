@@ -1,0 +1,201 @@
+/// Real loopback HTTP server integration tests using `http.BoundServer` on `127.0.0.1:0`
+/// (ephemeral port) and `http.ClientFetch` — no external servers required.
+namespace subsonic
+
+/// Validates that the incoming request carries a valid salted MD5 token for `alice` / `sesame`.
+priv fn verify_mock_auth(query: str) -> bool {
+    let u: str = ""
+    let t: str = ""
+    let s: str = ""
+    let at: u64 = 0u64
+    loop {
+        let p: std.url.Param = try {
+            std.url.next_param(query, mut at)?
+        } catch {
+            NotFound { .. } => break,
+            std.Malformed { .. } => return false,
+        }
+        if p.key == "u" { u = p.value }
+        else if p.key == "t" { t = p.value }
+        else if p.key == "s" { s = p.value }
+    }
+    if u != "alice" || s.len() < 6u64 { return false }
+    compute_token("sesame", s) == t
+}
+
+priv fn mock_json_response(status: u16, body: str) -> http.Response {
+    http.Response {
+        status,
+        content_type: "application/json",
+        headers: "",
+        body: http.Body.Bytes(std.bytes.of_str(body)),
+    }
+}
+
+/// Minimal in-process mock Navidrome / OpenSubsonic server for loopback integration tests.
+priv layer MockNavidromeEx: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/rest/ping", 1u32)?
+        b.add(.Post, "/rest/ping", 2u32)?
+        b.add(.Get, "/rest/getArtists", 3u32)?
+        b.add(.Get, "/rest/getAlbum", 4u32)?
+        b.add(.Get, "/rest/getCoverArt", 5u32)?
+        b.add(.Get, "/rest/stream", 6u32)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let auth_source: str = if req.route_id == 2u32 {
+            try {
+                std.text.from_utf8_slice(req.body_bytes())?
+            } catch {
+                std.Malformed { .. } => return .Reply(http.Response.text(400u16, "invalid UTF-8 body")),
+            }
+        } else {
+            try {
+                std.text.from_utf8_slice(req.query())?
+            } catch {
+                std.Malformed { .. } => return .Reply(http.Response.text(400u16, "invalid UTF-8 query")),
+            }
+        }
+        if !verify_mock_auth(auth_source) {
+            return .Reply(mock_json_response(
+                200u16,
+                r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Wrong username or password"}}}"#,
+            ))
+        }
+        match req.route_id {
+            1u32 | 2u32 => .Reply(mock_json_response(
+                200u16,
+                r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.54.0","openSubsonic":true}}"#,
+            )),
+            3u32 => .Reply(mock_json_response(
+                200u16,
+                r#"{"subsonic-response":{"status":"ok","version":"1.16.1","artists":{"ignoredArticles":"The","index":[{"name":"B","artist":[{"id":"ar-1","name":"Boards of Canada","albumCount":4}]}]}}}"#,
+            )),
+            4u32 => .Reply(mock_json_response(
+                200u16,
+                r#"{"subsonic-response":{"status":"ok","version":"1.16.1","album":{"id":"al-1","name":"Music Has the Right to Children","artist":"Boards of Canada","songCount":1,"duration":324,"song":[{"id":"s-1","title":"Roygbiv","duration":151,"bitRate":900,"suffix":"flac"}]}}}"#,
+            )),
+            5u32 => {
+                let bytes: Vec<u8> = [0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8]
+                .Reply(http.Response { status: 200u16, content_type: "image/png", headers: "", body: http.Body.Bytes(bytes) })
+            },
+            6u32 => {
+                let bytes: Vec<u8> = std.bytes.of_str("fLaC-mock-audio-stream-payload")
+                .Reply(http.Response { status: 200u16, content_type: "audio/flac", headers: "", body: http.Body.Bytes(bytes) })
+            },
+            _ => .Reply(http.Response.text(404u16, "not found")),
+        }
+    }
+}
+
+test "end-to-end loopback HTTP integration against mock OpenSubsonic server" {
+    provide {
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        let ch: std.sync.Channel<http.ServerHandle> = std.sync.Channel.new<http.ServerHandle>(1u64)
+        defer {
+            let drained: Vec<http.ServerHandle> = std.sync.Channel.into_vec(move ch)
+            for h in move drained {
+                h.release()
+            }
+        }
+
+        scope {
+            let server_task = fork {
+                let bound_res = try http.BoundServer.bind(http.ServerConfig { drain_ms: 200u64 })
+                match move bound_res {
+                    .Err { .. } => { ch.close() },
+                    .Ok { value: (server, handle) } => {
+                        let send_res = ch.try_send(handle.share())
+                        match move send_res {
+                            .Ok { .. } => (),
+                            .Err { error: .Full { item } } => item.release(),
+                            .Err { error: .Closed { item } } => item.release(),
+                        }
+                        provide { MockNavidromeEx, http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+                            try { server.run()? } catch {
+                                err => { let _ = err },
+                            }
+                        }
+                        handle.release()
+                    },
+                }
+            }
+
+            defer server_task.join()
+
+            let handle: http.ServerHandle = ch.recv()?
+            defer {
+                handle.shutdown()
+                handle.release()
+            }
+            let port: u16 = handle.port()
+            assert port > 0u16
+
+            let base_url: str = "http://127.0.0.1:$port"
+
+            // 1. Real salted MD5 GET ping + browsing
+            let client: Client = Client.connect(base_url, "alice", "sesame")?
+            let info: ServerInfo = client.ping()?
+            assert info.open_subsonic
+            assert info.server_type == .Some("navidrome")
+
+            let artists: ArtistsIndex = client.get_artists(.None)?
+            assert artists.indices.len() == 1u64
+            assert artists.indices[0].artists[0].name == "Boards of Canada"
+
+            let album: Album = client.get_album("al-1")?
+            assert album.songs.len() == 1u64
+            assert album.songs[0].title == "Roygbiv"
+
+            // 2. Real POST form-urlencoded ping
+            let post_client: Client = Client.new(Config {
+                base_url: base_url.clone(),
+                auth: Auth.token("alice", "sesame"),
+                request_method: .PostForm,
+            })?
+            let post_info: ServerInfo = post_client.ping()?
+            assert post_info.status == "ok"
+
+            // 3. Wrong password returns typed ApiErrorCode.WrongCredentials
+            let bad_client: Client = Client.connect(base_url, "alice", "wrong-password")?
+            match try bad_client.ping() {
+                .Err { error: err } => {
+                    assert err.is_auth_error()
+                    assert err == Error.Api {
+                        code: .WrongCredentials,
+                        message: "Wrong username or password",
+                        endpoint: "ping",
+                    }
+                },
+                .Ok { .. } => assert false,
+            }
+
+            // 4. Real binary cover art fetch
+            let art: MediaBytes = client.fetch_cover_art("al-1", .Some(512u64))?
+            assert art.content_type == .Some("image/png")
+            assert art.data.len() == 8u64
+            assert art.data[0] == 0x89u8
+
+            // 5. Real streaming audio read
+            let stream: MediaStream = client.open_stream("s-1", StreamOptions {})?
+            assert stream.content_type == .Some("audio/flac")
+            let audio: Vec<u8> = []
+            {
+                defer stream.close()
+                loop {
+                    let chunk: http.ClientBodyChunk = stream.read_chunk(8u64)?
+                    for i in 0..chunk.data.len() {
+                        audio.push(chunk.data[i])
+                    }
+                    if chunk.done { break }
+                }
+            }
+            assert audio == std.bytes.of_str("fLaC-mock-audio-stream-payload")
+        }
+    }
+}

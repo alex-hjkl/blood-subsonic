@@ -1,0 +1,334 @@
+/// Typed errors, Subsonic API error codes, and credential-safe URL redaction.
+namespace subsonic
+
+/// Standard Subsonic and OpenSubsonic API error codes returned inside
+/// `subsonic-response.error.code`.
+@derive(std.Eq, Copy)
+pub enum ApiErrorCode {
+    /// Code 0: generic error.
+    Generic,
+    /// Code 10: required parameter is missing.
+    RequiredParameterMissing,
+    /// Code 20: incompatible Subsonic REST protocol version; client must upgrade.
+    IncompatibleClientProtocol,
+    /// Code 30: incompatible Subsonic REST protocol version; server must upgrade.
+    IncompatibleServerProtocol,
+    /// Code 40: wrong username or password.
+    WrongCredentials,
+    /// Code 41: token authentication not supported for LDAP users.
+    TokenAuthNotSupported,
+    /// Code 42: provided authentication mechanism not supported (OpenSubsonic).
+    MechanismNotSupported,
+    /// Code 43: multiple conflicting authentication mechanisms provided (OpenSubsonic).
+    ConflictingAuth,
+    /// Code 44: invalid API key (OpenSubsonic).
+    InvalidApiKey,
+    /// Code 50: user is not authorized for the given operation.
+    NotAuthorized,
+    /// Code 60: trial period for the Subsonic server is over.
+    TrialExpired,
+    /// Code 70: the requested data was not found.
+    DataNotFound,
+    /// Any server-specific or future error code.
+    Other { code: i64 },
+}
+
+/// Converts a numeric Subsonic error code into a typed [[ApiErrorCode]].
+pub fn ApiErrorCode.from_i64(code: i64) -> ApiErrorCode {
+    match code {
+        0 => .Generic,
+        10 => .RequiredParameterMissing,
+        20 => .IncompatibleClientProtocol,
+        30 => .IncompatibleServerProtocol,
+        40 => .WrongCredentials,
+        41 => .TokenAuthNotSupported,
+        42 => .MechanismNotSupported,
+        43 => .ConflictingAuth,
+        44 => .InvalidApiKey,
+        50 => .NotAuthorized,
+        60 => .TrialExpired,
+        70 => .DataNotFound,
+        other => .Other { code: other },
+    }
+}
+
+/// Numeric wire value of `c`.
+pub fn ApiErrorCode.code(c: ApiErrorCode) -> i64 {
+    match c {
+        .Generic => 0,
+        .RequiredParameterMissing => 10,
+        .IncompatibleClientProtocol => 20,
+        .IncompatibleServerProtocol => 30,
+        .WrongCredentials => 40,
+        .TokenAuthNotSupported => 41,
+        .MechanismNotSupported => 42,
+        .ConflictingAuth => 43,
+        .InvalidApiKey => 44,
+        .NotAuthorized => 50,
+        .TrialExpired => 60,
+        .DataNotFound => 70,
+        .Other { code } => code,
+    }
+}
+
+impl std.Show for ApiErrorCode {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Generic => s.push("Generic(0)"),
+            .RequiredParameterMissing => s.push("RequiredParameterMissing(10)"),
+            .IncompatibleClientProtocol => s.push("IncompatibleClientProtocol(20)"),
+            .IncompatibleServerProtocol => s.push("IncompatibleServerProtocol(30)"),
+            .WrongCredentials => s.push("WrongCredentials(40)"),
+            .TokenAuthNotSupported => s.push("TokenAuthNotSupported(41)"),
+            .MechanismNotSupported => s.push("MechanismNotSupported(42)"),
+            .ConflictingAuth => s.push("ConflictingAuth(43)"),
+            .InvalidApiKey => s.push("InvalidApiKey(44)"),
+            .NotAuthorized => s.push("NotAuthorized(50)"),
+            .TrialExpired => s.push("TrialExpired(60)"),
+            .DataNotFound => s.push("DataNotFound(70)"),
+            .Other { code } => {
+                s.push("Other(")
+                std.text.push_i64(mut s, code)
+                s.push(")")
+            },
+        }
+    }
+}
+
+/// Errors returned by `subsonic` operations.
+///
+/// Every URL stored in an error variant has sensitive authentication query parameters
+/// (`p`, `t`, `s`, `apiKey`) redacted so errors can be safely logged or displayed.
+@derive(std.Eq)
+pub enum Error {
+    /// Invalid client configuration or caller arguments (e.g. empty base URL or rating out of range).
+    InvalidConfig { detail: str },
+    /// The server returned a `status: "failed"` Subsonic JSON envelope.
+    Api { code: ApiErrorCode, message: str, endpoint: str },
+    /// The server returned a non-2xx HTTP status code.
+    HttpStatus { status: u16, endpoint: str, url: str },
+    /// An HTTP request phase timed out.
+    Timeout { phase: http.TimeoutPhase, endpoint: str, url: str },
+    /// The request was cancelled via task-scope cancellation.
+    Cancelled { endpoint: str },
+    /// A transport, DNS, TLS, redirect, or body-read failure occurred.
+    Transport { detail: str, endpoint: str, url: str, retryable: bool },
+    /// The response body could not be parsed as valid Subsonic JSON or was missing required fields.
+    Decode { detail: str, endpoint: str },
+    /// Cryptographic random salt generation failed.
+    RandomFailed { detail: str },
+}
+
+/// Whether `err` indicates an authentication or authorization failure.
+pub fn Error.is_auth_error(err: Error) -> bool {
+    match err {
+        .Api { code, .. } => match code {
+            .WrongCredentials | .TokenAuthNotSupported | .MechanismNotSupported
+                | .ConflictingAuth | .InvalidApiKey | .NotAuthorized => true,
+            .Generic | .RequiredParameterMissing | .IncompatibleClientProtocol
+                | .IncompatibleServerProtocol | .TrialExpired | .DataNotFound
+                | .Other { .. } => false,
+        },
+        .HttpStatus { status, .. } => status == 401u16 || status == 403u16,
+        .InvalidConfig { .. } | .Timeout { .. } | .Cancelled { .. }
+            | .Transport { .. } | .Decode { .. } | .RandomFailed { .. } => false,
+    }
+}
+
+/// Whether `err` indicates the requested resource was not found.
+pub fn Error.is_not_found(err: Error) -> bool {
+    match err {
+        .Api { code: .DataNotFound, .. } => true,
+        .HttpStatus { status, .. } => status == 404u16,
+        .Api { .. } | .InvalidConfig { .. } | .Timeout { .. } | .Cancelled { .. }
+            | .Transport { .. } | .Decode { .. } | .RandomFailed { .. } => false,
+    }
+}
+
+/// Whether `err` is a timeout.
+pub fn Error.is_timeout(err: Error) -> bool {
+    err is .Timeout { .. }
+}
+
+/// Whether `err` is a cancellation.
+pub fn Error.is_cancelled(err: Error) -> bool {
+    err is .Cancelled { .. }
+}
+
+/// Whether retrying the operation may succeed (transient transport, timeout, or 408/429/5xx).
+pub fn Error.is_retryable(err: Error) -> bool {
+    match err {
+        .Timeout { .. } => true,
+        .Transport { retryable, .. } => retryable,
+        .HttpStatus { status, .. } =>
+            status == 408u16 || status == 425u16 || status == 429u16
+                || (status >= 500u16 && status <= 504u16),
+        .InvalidConfig { .. } | .Api { .. } | .Cancelled { .. }
+            | .Decode { .. } | .RandomFailed { .. } => false,
+    }
+}
+
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .InvalidConfig { detail } => {
+                s.push("subsonic invalid config: ")
+                s.push(detail)
+            },
+            .Api { code, message, endpoint } => {
+                s.push("subsonic API error on ")
+                s.push(endpoint)
+                s.push(" [")
+                std.Show.show(code, mut s)
+                s.push("]: ")
+                s.push(message)
+            },
+            .HttpStatus { status, endpoint, url } => {
+                s.push("subsonic HTTP ")
+                std.text.push_u64(mut s, status.to_u64())
+                s.push(" on ")
+                s.push(endpoint)
+                s.push(" (")
+                s.push(url)
+                s.push(")")
+            },
+            .Timeout { phase, endpoint, url } => {
+                s.push("subsonic timeout (")
+                std.Show.show(phase, mut s)
+                s.push(") on ")
+                s.push(endpoint)
+                s.push(" (")
+                s.push(url)
+                s.push(")")
+            },
+            .Cancelled { endpoint } => {
+                s.push("subsonic request cancelled on ")
+                s.push(endpoint)
+            },
+            .Transport { detail, endpoint, url, .. } => {
+                s.push("subsonic transport error on ")
+                s.push(endpoint)
+                s.push(" (")
+                s.push(url)
+                s.push("): ")
+                s.push(detail)
+            },
+            .Decode { detail, endpoint } => {
+                s.push("subsonic decode error on ")
+                s.push(endpoint)
+                s.push(": ")
+                s.push(detail)
+            },
+            .RandomFailed { detail } => {
+                s.push("subsonic random generator error: ")
+                s.push(detail)
+            },
+        }
+    }
+}
+
+/// Whether `key` is a sensitive Subsonic authentication query parameter (`p`, `t`, `s`, `apiKey`).
+priv fn is_sensitive_param_key(key: view str) -> bool {
+    key == "p" || key == "t" || key == "s" || key == "apiKey" || key == "apikey"
+}
+
+/// Returns a copy of `url` with sensitive Subsonic query parameters (`p`, `t`, `s`, `apiKey`)
+/// replaced by `REDACTED`, preserving all other components for safe logging and diagnostics.
+pub fn redact_url(url: str) -> str {
+    let q_idx: u64 = url.find("?") catch { NotFound { .. } => return url.clone() }
+    let base: view str = url[0..q_idx]
+    let rest: view str = url[q_idx + 1..url.len()]
+    let hash_rel: Option<u64> = try { .Some(rest.find("#")?) } catch { NotFound { .. } => .None }
+    let query: view str = match hash_rel {
+        .Some(h) => rest[0..h],
+        .None => rest,
+    }
+    let frag: view str = match hash_rel {
+        .Some(h) => rest[h..rest.len()],
+        .None => "",
+    }
+    let out: str = base.to_owned()
+    out.push("?")
+    let pos: u64 = 0
+    let qlen: u64 = query.len()
+    let first: bool = true
+    while pos <= qlen {
+        let next_amp: u64 = query.find_from("&", pos) catch { NotFound { .. } => qlen }
+        if next_amp > pos || pos < qlen {
+            if !first { out.push("&") }
+            first = false
+            let part: view str = query[pos..next_amp]
+            let eq: Option<u64> = try { .Some(part.find("=")?) } catch { NotFound { .. } => .None }
+            match eq {
+                .Some(e) => {
+                    let k: view str = part[0..e]
+                    out.push(k)
+                    out.push("=")
+                    if is_sensitive_param_key(k) {
+                        out.push("REDACTED")
+                    } else {
+                        out.push(part[e + 1..part.len()])
+                    }
+                },
+                .None => out.push(part),
+            }
+        }
+        if next_amp == qlen { break }
+        pos = next_amp + 1
+    }
+    out.push(frag)
+    out
+}
+
+/// Maps an `http.ClientError` into a credential-safe `subsonic.Error`.
+priv fn map_http_error(err: http.ClientError, endpoint: str) -> Error {
+    let retryable: bool = http.ClientError.is_retryable(err)
+    match err {
+        http.ClientError.Request { url, kind, .. } => {
+            let safe_url: str = redact_url(url)
+            match kind {
+                http.RequestError.Timeout { phase } =>
+                    .Timeout { phase, endpoint: endpoint.clone(), url: safe_url },
+                http.RequestError.Cancelled =>
+                    .Cancelled { endpoint: endpoint.clone() },
+                http.RequestError.InvalidUrl { detail } =>
+                    .InvalidConfig { detail: "invalid URL: $detail" },
+                http.RequestError.InvalidHeader { err: hdr_err } =>
+                    .Transport { detail: "invalid header: ${std.text.show(hdr_err)}", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.RequestError.Insecure =>
+                    .Transport { detail: "cleartext HTTP disallowed by HTTP client policy", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.RequestError.PrivateAddress { host, addr } =>
+                    .Transport { detail: "private address $addr for host $host disallowed by HTTP client policy", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.RequestError.Downgrade { target } =>
+                    .Transport { detail: "HTTPS downgrade rejected: ${redact_url(target)}", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.RequestError.BadRedirect { detail } =>
+                    .Transport { detail: "bad redirect: $detail", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.RequestError.TooManyRedirects { max } =>
+                    .Transport { detail: "too many redirects (max $max)", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.RequestError.Connect { detail } =>
+                    .Transport { detail: "connect failed: $detail", endpoint: endpoint.clone(), url: safe_url, retryable },
+                http.RequestError.Dns { host, detail } =>
+                    .Transport { detail: "DNS lookup failed for $host: $detail", endpoint: endpoint.clone(), url: safe_url, retryable },
+                http.RequestError.Tls { kind: tls_kind, detail } =>
+                    .Transport { detail: "TLS error (${std.text.show(tls_kind)}): $detail", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.RequestError.Transport { detail } =>
+                    .Transport { detail: "transport error: $detail", endpoint: endpoint.clone(), url: safe_url, retryable },
+                http.RequestError.BodyRead { detail } =>
+                    .Transport { detail: "body read error: $detail", endpoint: endpoint.clone(), url: safe_url, retryable },
+            }
+        },
+        http.ClientError.Response { status, url, kind, .. } => {
+            let safe_url: str = redact_url(url)
+            match kind {
+                http.ResponseError.Status =>
+                    .HttpStatus { status, endpoint: endpoint.clone(), url: safe_url },
+                http.ResponseError.BodyTooLarge { seen, max } =>
+                    .Transport { detail: "response body exceeded limit ($seen > $max bytes)", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+                http.ResponseError.Decode { detail } =>
+                    .Decode { detail: detail.clone(), endpoint: endpoint.clone() },
+                http.ResponseError.Malformed { detail } =>
+                    .Transport { detail: "malformed HTTP response: $detail", endpoint: endpoint.clone(), url: safe_url, retryable: false },
+            }
+        },
+    }
+}

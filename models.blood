@@ -1,0 +1,728 @@
+/// Domain models and resilient JSON decoders for OpenSubsonic and Subsonic REST responses,
+/// including OpenSubsonic extensions widely supported by Navidrome and Gonic.
+namespace subsonic
+
+/// Metadata returned in every `subsonic-response` envelope.
+@derive(std.Eq, std.Show)
+pub struct ServerInfo {
+    pub status: str,
+    pub version: str,
+    pub server_type: Option<str> = .None,
+    pub server_version: Option<str> = .None,
+    pub open_subsonic: bool = false,
+}
+
+/// An OpenSubsonic extension advertised by `getOpenSubsonicExtensions`.
+@derive(std.Eq, std.Show)
+pub struct OpenSubsonicExtension {
+    pub name: str,
+    pub versions: Vec<u64> = [],
+}
+
+/// Server license information returned by `getLicense`.
+@derive(std.Eq, std.Show)
+pub struct License {
+    pub valid: bool = false,
+    pub email: Option<str> = .None,
+    pub license_expires: Option<str> = .None,
+    pub trial_expires: Option<str> = .None,
+}
+
+/// Library scan status returned by `getScanStatus` and `startScan`.
+@derive(std.Eq, std.Show)
+pub struct ScanStatus {
+    pub scanning: bool = false,
+    pub count: Option<u64> = .None,
+    pub folder_count: Option<u64> = .None,
+    pub last_scan: Option<str> = .None,
+}
+
+/// User account metadata returned by `getUser`.
+@derive(std.Eq, std.Show)
+pub struct User {
+    pub username: str,
+    pub email: Option<str> = .None,
+    pub scrobbling_enabled: bool = false,
+    pub max_bit_rate: Option<u64> = .None,
+    pub admin_role: bool = false,
+    pub settings_role: bool = false,
+    pub download_role: bool = false,
+    pub upload_role: bool = false,
+    pub playlist_role: bool = false,
+    pub cover_art_role: bool = false,
+    pub comment_role: bool = false,
+    pub podcast_role: bool = false,
+    pub stream_role: bool = false,
+    pub jukebox_role: bool = false,
+    pub share_role: bool = false,
+    pub video_conversion_role: bool = false,
+    pub folders: Vec<u64> = [],
+}
+
+/// Top-level music folder returned by `getMusicFolders`.
+@derive(std.Eq, std.Show)
+pub struct MusicFolder {
+    pub id: str,
+    pub name: str,
+}
+
+/// Genre summary returned by `getGenres`.
+@derive(std.Eq, std.Show)
+pub struct Genre {
+    pub name: str,
+    pub song_count: u64 = 0u64,
+    pub album_count: u64 = 0u64,
+}
+
+/// Compact artist reference used in OpenSubsonic `artists` / `albumArtists` arrays.
+@derive(std.Eq, std.Show)
+pub struct ArtistRef {
+    pub id: str,
+    pub name: str,
+}
+
+/// Contributor credit used in OpenSubsonic `contributors` arrays.
+@derive(std.Eq, std.Show)
+pub struct Contributor {
+    pub role: str,
+    pub sub_role: Option<str> = .None,
+    pub artist: ArtistRef,
+}
+
+/// OpenSubsonic ReplayGain metadata on a track.
+@derive(std.Eq, std.Show)
+pub struct ReplayGain {
+    pub track_gain: Option<f64> = .None,
+    pub album_gain: Option<f64> = .None,
+    pub track_peak: Option<f64> = .None,
+    pub album_peak: Option<f64> = .None,
+    pub base_gain: Option<f64> = .None,
+    pub fallback_gain: Option<f64> = .None,
+}
+
+/// Track or directory entry (`Child` in Subsonic / OpenSubsonic).
+@derive(std.Eq, std.Show)
+pub struct Song {
+    pub id: str,
+    pub parent: Option<str> = .None,
+    pub is_dir: bool = false,
+    pub title: str = "",
+    pub album: Option<str> = .None,
+    pub artist: Option<str> = .None,
+    pub track: Option<u64> = .None,
+    pub year: Option<i64> = .None,
+    pub genre: Option<str> = .None,
+    pub cover_art: Option<str> = .None,
+    pub size: Option<u64> = .None,
+    pub content_type: Option<str> = .None,
+    pub suffix: Option<str> = .None,
+    pub transcoded_content_type: Option<str> = .None,
+    pub transcoded_suffix: Option<str> = .None,
+    pub duration: Option<u64> = .None,
+    pub bit_rate: Option<u64> = .None,
+    pub bit_depth: Option<u64> = .None,
+    pub sampling_rate: Option<u64> = .None,
+    pub channel_count: Option<u64> = .None,
+    pub path: Option<str> = .None,
+    pub is_video: bool = false,
+    pub user_rating: Option<u8> = .None,
+    pub average_rating: Option<f64> = .None,
+    pub play_count: Option<u64> = .None,
+    pub disc_number: Option<u64> = .None,
+    pub created: Option<str> = .None,
+    pub starred: Option<str> = .None,
+    pub played: Option<str> = .None,
+    pub album_id: Option<str> = .None,
+    pub artist_id: Option<str> = .None,
+    pub media_type: Option<str> = .None,
+    pub bookmark_position: Option<u64> = .None,
+    pub bpm: Option<u64> = .None,
+    pub comment: Option<str> = .None,
+    pub sort_name: Option<str> = .None,
+    pub music_brainz_id: Option<str> = .None,
+    pub display_artist: Option<str> = .None,
+    pub display_album_artist: Option<str> = .None,
+    pub display_composer: Option<str> = .None,
+    pub explicit_status: Option<str> = .None,
+    pub genres: Vec<str> = [],
+    pub artists: Vec<ArtistRef> = [],
+    pub album_artists: Vec<ArtistRef> = [],
+    pub contributors: Vec<Contributor> = [],
+    pub replay_gain: Option<ReplayGain> = .None,
+}
+
+/// Album metadata (`AlbumID3` / `AlbumWithSongsID3`).
+@derive(std.Eq, std.Show)
+pub struct Album {
+    pub id: str,
+    pub name: str = "",
+    pub artist: Option<str> = .None,
+    pub artist_id: Option<str> = .None,
+    pub cover_art: Option<str> = .None,
+    pub song_count: u64 = 0u64,
+    pub duration: u64 = 0u64,
+    pub play_count: Option<u64> = .None,
+    pub created: Option<str> = .None,
+    pub starred: Option<str> = .None,
+    pub played: Option<str> = .None,
+    pub year: Option<i64> = .None,
+    pub genre: Option<str> = .None,
+    pub user_rating: Option<u8> = .None,
+    pub music_brainz_id: Option<str> = .None,
+    pub sort_name: Option<str> = .None,
+    pub display_artist: Option<str> = .None,
+    pub is_compilation: bool = false,
+    pub explicit_status: Option<str> = .None,
+    pub genres: Vec<str> = [],
+    pub artists: Vec<ArtistRef> = [],
+    pub release_types: Vec<str> = [],
+    pub record_labels: Vec<str> = [],
+    pub moods: Vec<str> = [],
+    pub songs: Vec<Song> = [],
+}
+
+/// Artist metadata (`ArtistID3` / `ArtistWithAlbumsID3`).
+@derive(std.Eq, std.Show)
+pub struct Artist {
+    pub id: str,
+    pub name: str = "",
+    pub cover_art: Option<str> = .None,
+    pub artist_image_url: Option<str> = .None,
+    pub album_count: u64 = 0u64,
+    pub starred: Option<str> = .None,
+    pub user_rating: Option<u8> = .None,
+    pub music_brainz_id: Option<str> = .None,
+    pub sort_name: Option<str> = .None,
+    pub roles: Vec<str> = [],
+    pub albums: Vec<Album> = [],
+}
+
+/// One alphabetical index bucket returned inside `getArtists`.
+@derive(std.Eq, std.Show)
+pub struct ArtistIndexBucket {
+    pub name: str,
+    pub artists: Vec<Artist> = [],
+}
+
+/// Response payload of `getArtists`.
+@derive(std.Eq, std.Show)
+pub struct ArtistsIndex {
+    pub ignored_articles: str = "",
+    pub indices: Vec<ArtistIndexBucket> = [],
+}
+
+/// Extended artist biography and external links from `getArtistInfo2`.
+@derive(std.Eq, std.Show)
+pub struct ArtistInfo2 {
+    pub biography: Option<str> = .None,
+    pub music_brainz_id: Option<str> = .None,
+    pub last_fm_url: Option<str> = .None,
+    pub small_image_url: Option<str> = .None,
+    pub medium_image_url: Option<str> = .None,
+    pub large_image_url: Option<str> = .None,
+    pub similar_artists: Vec<Artist> = [],
+}
+
+/// Extended album notes and external links from `getAlbumInfo2`.
+@derive(std.Eq, std.Show)
+pub struct AlbumInfo {
+    pub notes: Option<str> = .None,
+    pub music_brainz_id: Option<str> = .None,
+    pub last_fm_url: Option<str> = .None,
+    pub small_image_url: Option<str> = .None,
+    pub medium_image_url: Option<str> = .None,
+    pub large_image_url: Option<str> = .None,
+}
+
+/// Folder directory listing returned by `getMusicDirectory`.
+@derive(std.Eq, std.Show)
+pub struct Directory {
+    pub id: str,
+    pub parent: Option<str> = .None,
+    pub name: str = "",
+    pub starred: Option<str> = .None,
+    pub user_rating: Option<u8> = .None,
+    pub average_rating: Option<f64> = .None,
+    pub play_count: Option<u64> = .None,
+    pub children: Vec<Song> = [],
+}
+
+/// Playlist metadata and optional tracks (`Playlist` / `PlaylistWithSongs`).
+@derive(std.Eq, std.Show)
+pub struct Playlist {
+    pub id: str,
+    pub name: str = "",
+    pub comment: Option<str> = .None,
+    pub owner: Option<str> = .None,
+    pub is_public: bool = false,
+    pub song_count: u64 = 0u64,
+    pub duration: u64 = 0u64,
+    pub created: Option<str> = .None,
+    pub changed: Option<str> = .None,
+    pub cover_art: Option<str> = .None,
+    pub allowed_users: Vec<str> = [],
+    pub entries: Vec<Song> = [],
+}
+
+/// Search results returned by `search3`.
+@derive(std.Eq, std.Show)
+pub struct SearchResult3 {
+    pub artists: Vec<Artist> = [],
+    pub albums: Vec<Album> = [],
+    pub songs: Vec<Song> = [],
+}
+
+/// Starred items returned by `getStarred2`.
+@derive(std.Eq, std.Show)
+pub struct Starred2 {
+    pub artists: Vec<Artist> = [],
+    pub albums: Vec<Album> = [],
+    pub songs: Vec<Song> = [],
+}
+
+/// Currently playing track entry returned by `getNowPlaying`.
+@derive(std.Eq, std.Show)
+pub struct NowPlayingEntry {
+    pub username: str = "",
+    pub minutes_ago: u64 = 0u64,
+    pub player_id: Option<str> = .None,
+    pub player_name: Option<str> = .None,
+    pub song: Song,
+}
+
+/// One timed or untimed line in OpenSubsonic `StructuredLyrics`.
+@derive(std.Eq, std.Show)
+pub struct LyricsLine {
+    pub start_ms: Option<u64> = .None,
+    pub value: str = "",
+}
+
+/// OpenSubsonic structured lyrics block returned by `getLyricsBySongId`.
+@derive(std.Eq, std.Show)
+pub struct StructuredLyrics {
+    pub display_artist: Option<str> = .None,
+    pub display_title: Option<str> = .None,
+    pub lang: Option<str> = .None,
+    pub offset_ms: Option<i64> = .None,
+    pub synced: bool = false,
+    pub lines: Vec<LyricsLine> = [],
+}
+
+/// Saved server-side play queue returned by `getPlayQueue`.
+@derive(std.Eq, std.Show)
+pub struct PlayQueue {
+    pub current: Option<str> = .None,
+    pub position_ms: Option<u64> = .None,
+    pub username: Option<str> = .None,
+    pub changed: Option<str> = .None,
+    pub changed_by: Option<str> = .None,
+    pub entries: Vec<Song> = [],
+}
+
+// --- Decoders ---
+
+priv fn decode_extension(v: std.json.Value) -> OpenSubsonicExtension {
+    OpenSubsonicExtension {
+        name: json_str_or_empty(v, "name"),
+        versions: json_u64_list(v, "versions"),
+    }
+}
+
+priv fn decode_license(v: std.json.Value) -> License {
+    License {
+        valid: json_bool(v, "valid") ?? false,
+        email: json_str(v, "email"),
+        license_expires: json_str(v, "licenseExpires"),
+        trial_expires: json_str(v, "trialExpires"),
+    }
+}
+
+priv fn decode_scan_status(v: std.json.Value) -> ScanStatus {
+    ScanStatus {
+        scanning: json_bool(v, "scanning") ?? false,
+        count: json_u64(v, "count"),
+        folder_count: json_u64(v, "folderCount"),
+        last_scan: json_str(v, "lastScan"),
+    }
+}
+
+priv fn decode_user(v: std.json.Value) -> User {
+    User {
+        username: json_str_or_empty(v, "username"),
+        email: json_str(v, "email"),
+        scrobbling_enabled: json_bool(v, "scrobblingEnabled") ?? false,
+        max_bit_rate: json_u64(v, "maxBitRate"),
+        admin_role: json_bool(v, "adminRole") ?? false,
+        settings_role: json_bool(v, "settingsRole") ?? false,
+        download_role: json_bool(v, "downloadRole") ?? false,
+        upload_role: json_bool(v, "uploadRole") ?? false,
+        playlist_role: json_bool(v, "playlistRole") ?? false,
+        cover_art_role: json_bool(v, "coverArtRole") ?? false,
+        comment_role: json_bool(v, "commentRole") ?? false,
+        podcast_role: json_bool(v, "podcastRole") ?? false,
+        stream_role: json_bool(v, "streamRole") ?? false,
+        jukebox_role: json_bool(v, "jukeboxRole") ?? false,
+        share_role: json_bool(v, "shareRole") ?? false,
+        video_conversion_role: json_bool(v, "videoConversionRole") ?? false,
+        folders: json_u64_list(v, "folder"),
+    }
+}
+
+priv fn decode_music_folder(v: std.json.Value) -> MusicFolder {
+    MusicFolder {
+        id: json_str_or_empty(v, "id"),
+        name: json_str_or_empty(v, "name"),
+    }
+}
+
+priv fn decode_genre(v: std.json.Value) -> Genre {
+    Genre {
+        name: json_str_or_empty(v, "value"),
+        song_count: json_u64(v, "songCount") ?? 0u64,
+        album_count: json_u64(v, "albumCount") ?? 0u64,
+    }
+}
+
+priv fn decode_artist_ref(v: std.json.Value) -> ArtistRef {
+    ArtistRef {
+        id: json_str_or_empty(v, "id"),
+        name: json_str_or_empty(v, "name"),
+    }
+}
+
+priv fn decode_artist_refs(obj: std.json.Value, key: str) -> Vec<ArtistRef> {
+    let out: Vec<ArtistRef> = []
+    json_for_each_item(obj, key, { item =>
+        if item.is_object() {
+            out.push(decode_artist_ref(item))
+        }
+    })
+    out
+}
+
+priv fn decode_item_genres(obj: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    json_for_each_item(obj, key, { item =>
+        match item {
+            .Str { value } => out.push(value.clone()),
+            .Object { .. } => {
+                if json_str(item, "name") is .Some(name) {
+                    out.push(name)
+                }
+            },
+            _ => (),
+        }
+    })
+    out
+}
+
+priv fn decode_record_labels(obj: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    json_for_each_item(obj, key, { item =>
+        match item {
+            .Str { value } => out.push(value.clone()),
+            .Object { .. } => {
+                if json_str(item, "name") is .Some(name) {
+                    out.push(name)
+                }
+            },
+            _ => (),
+        }
+    })
+    out
+}
+
+priv fn decode_contributors(obj: std.json.Value) -> Vec<Contributor> {
+    let out: Vec<Contributor> = []
+    json_for_each_item(obj, "contributors", { item =>
+        if item.is_object() {
+            let artist_ref: ArtistRef = match item.get_view("artist") {
+                .Some(a) => decode_artist_ref(a),
+                .None => ArtistRef { id: "", name: "" },
+            }
+            out.push(Contributor {
+                role: json_str_or_empty(item, "role"),
+                sub_role: json_str(item, "subRole"),
+                artist: artist_ref,
+            })
+        }
+    })
+    out
+}
+
+priv fn decode_replay_gain(obj: std.json.Value) -> Option<ReplayGain> {
+    let v: view std.json.Value = match obj.get_view("replayGain") {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    if !v.is_object() { return .None }
+    .Some(ReplayGain {
+        track_gain: json_f64(v, "trackGain"),
+        album_gain: json_f64(v, "albumGain"),
+        track_peak: json_f64(v, "trackPeak"),
+        album_peak: json_f64(v, "albumPeak"),
+        base_gain: json_f64(v, "baseGain"),
+        fallback_gain: json_f64(v, "fallbackGain"),
+    })
+}
+
+priv fn decode_song(v: std.json.Value) -> Song {
+    let media_type: Option<str> = match json_str(v, "mediaType") {
+        .Some(mt) => .Some(mt),
+        .None => json_str(v, "type"),
+    }
+    Song {
+        id: json_str_or_empty(v, "id"),
+        parent: json_str(v, "parent"),
+        is_dir: json_bool(v, "isDir") ?? false,
+        title: json_str_or_empty(v, "title"),
+        album: json_str(v, "album"),
+        artist: json_str(v, "artist"),
+        track: json_u64(v, "track"),
+        year: json_i64(v, "year"),
+        genre: json_str(v, "genre"),
+        cover_art: json_str(v, "coverArt"),
+        size: json_u64(v, "size"),
+        content_type: json_str(v, "contentType"),
+        suffix: json_str(v, "suffix"),
+        transcoded_content_type: json_str(v, "transcodedContentType"),
+        transcoded_suffix: json_str(v, "transcodedSuffix"),
+        duration: json_u64(v, "duration"),
+        bit_rate: json_u64(v, "bitRate"),
+        bit_depth: json_u64(v, "bitDepth"),
+        sampling_rate: json_u64(v, "samplingRate"),
+        channel_count: json_u64(v, "channelCount"),
+        path: json_str(v, "path"),
+        is_video: json_bool(v, "isVideo") ?? false,
+        user_rating: json_u8(v, "userRating"),
+        average_rating: json_f64(v, "averageRating"),
+        play_count: json_u64(v, "playCount"),
+        disc_number: json_u64(v, "discNumber"),
+        created: json_str(v, "created"),
+        starred: json_str(v, "starred"),
+        played: json_str(v, "played"),
+        album_id: json_str(v, "albumId"),
+        artist_id: json_str(v, "artistId"),
+        media_type,
+        bookmark_position: json_u64(v, "bookmarkPosition"),
+        bpm: json_u64(v, "bpm"),
+        comment: json_str(v, "comment"),
+        sort_name: json_str(v, "sortName"),
+        music_brainz_id: json_str(v, "musicBrainzId"),
+        display_artist: json_str(v, "displayArtist"),
+        display_album_artist: json_str(v, "displayAlbumArtist"),
+        display_composer: json_str(v, "displayComposer"),
+        explicit_status: json_str(v, "explicitStatus"),
+        genres: decode_item_genres(v, "genres"),
+        artists: decode_artist_refs(v, "artists"),
+        album_artists: decode_artist_refs(v, "albumArtists"),
+        contributors: decode_contributors(v),
+        replay_gain: decode_replay_gain(v),
+    }
+}
+
+priv fn decode_song_list(obj: std.json.Value, key: str) -> Vec<Song> {
+    let out: Vec<Song> = []
+    json_for_each_item(obj, key, { item =>
+        if item.is_object() {
+            out.push(decode_song(item))
+        }
+    })
+    out
+}
+
+priv fn decode_album(v: std.json.Value) -> Album {
+    let name: str = match json_str(v, "name") {
+        .Some(n) => n,
+        .None => json_str_or_empty(v, "title"),
+    }
+    Album {
+        id: json_str_or_empty(v, "id"),
+        name,
+        artist: json_str(v, "artist"),
+        artist_id: json_str(v, "artistId"),
+        cover_art: json_str(v, "coverArt"),
+        song_count: json_u64(v, "songCount") ?? 0u64,
+        duration: json_u64(v, "duration") ?? 0u64,
+        play_count: json_u64(v, "playCount"),
+        created: json_str(v, "created"),
+        starred: json_str(v, "starred"),
+        played: json_str(v, "played"),
+        year: json_i64(v, "year"),
+        genre: json_str(v, "genre"),
+        user_rating: json_u8(v, "userRating"),
+        music_brainz_id: json_str(v, "musicBrainzId"),
+        sort_name: json_str(v, "sortName"),
+        display_artist: json_str(v, "displayArtist"),
+        is_compilation: json_bool(v, "isCompilation") ?? false,
+        explicit_status: json_str(v, "explicitStatus"),
+        genres: decode_item_genres(v, "genres"),
+        artists: decode_artist_refs(v, "artists"),
+        release_types: json_str_list(v, "releaseTypes"),
+        record_labels: decode_record_labels(v, "recordLabels"),
+        moods: json_str_list(v, "moods"),
+        songs: decode_song_list(v, "song"),
+    }
+}
+
+priv fn decode_album_list(obj: std.json.Value, key: str) -> Vec<Album> {
+    let out: Vec<Album> = []
+    json_for_each_item(obj, key, { item =>
+        if item.is_object() {
+            out.push(decode_album(item))
+        }
+    })
+    out
+}
+
+priv fn decode_artist(v: std.json.Value) -> Artist {
+    Artist {
+        id: json_str_or_empty(v, "id"),
+        name: json_str_or_empty(v, "name"),
+        cover_art: json_str(v, "coverArt"),
+        artist_image_url: json_str(v, "artistImageUrl"),
+        album_count: json_u64(v, "albumCount") ?? 0u64,
+        starred: json_str(v, "starred"),
+        user_rating: json_u8(v, "userRating"),
+        music_brainz_id: json_str(v, "musicBrainzId"),
+        sort_name: json_str(v, "sortName"),
+        roles: json_str_list(v, "roles"),
+        albums: decode_album_list(v, "album"),
+    }
+}
+
+priv fn decode_artist_list(obj: std.json.Value, key: str) -> Vec<Artist> {
+    let out: Vec<Artist> = []
+    json_for_each_item(obj, key, { item =>
+        if item.is_object() {
+            out.push(decode_artist(item))
+        }
+    })
+    out
+}
+
+priv fn decode_artists_index(v: std.json.Value) -> ArtistsIndex {
+    let indices: Vec<ArtistIndexBucket> = []
+    json_for_each_item(v, "index", { bucket =>
+        if bucket.is_object() {
+            indices.push(ArtistIndexBucket {
+                name: json_str_or_empty(bucket, "name"),
+                artists: decode_artist_list(bucket, "artist"),
+            })
+        }
+    })
+    ArtistsIndex {
+        ignored_articles: json_str_or_empty(v, "ignoredArticles"),
+        indices,
+    }
+}
+
+priv fn decode_artist_info2(v: std.json.Value) -> ArtistInfo2 {
+    ArtistInfo2 {
+        biography: json_str(v, "biography"),
+        music_brainz_id: json_str(v, "musicBrainzId"),
+        last_fm_url: json_str(v, "lastFmUrl"),
+        small_image_url: json_str(v, "smallImageUrl"),
+        medium_image_url: json_str(v, "mediumImageUrl"),
+        large_image_url: json_str(v, "largeImageUrl"),
+        similar_artists: decode_artist_list(v, "similarArtist"),
+    }
+}
+
+priv fn decode_album_info(v: std.json.Value) -> AlbumInfo {
+    AlbumInfo {
+        notes: json_str(v, "notes"),
+        music_brainz_id: json_str(v, "musicBrainzId"),
+        last_fm_url: json_str(v, "lastFmUrl"),
+        small_image_url: json_str(v, "smallImageUrl"),
+        medium_image_url: json_str(v, "mediumImageUrl"),
+        large_image_url: json_str(v, "largeImageUrl"),
+    }
+}
+
+priv fn decode_directory(v: std.json.Value) -> Directory {
+    Directory {
+        id: json_str_or_empty(v, "id"),
+        parent: json_str(v, "parent"),
+        name: json_str_or_empty(v, "name"),
+        starred: json_str(v, "starred"),
+        user_rating: json_u8(v, "userRating"),
+        average_rating: json_f64(v, "averageRating"),
+        play_count: json_u64(v, "playCount"),
+        children: decode_song_list(v, "child"),
+    }
+}
+
+priv fn decode_playlist(v: std.json.Value) -> Playlist {
+    Playlist {
+        id: json_str_or_empty(v, "id"),
+        name: json_str_or_empty(v, "name"),
+        comment: json_str(v, "comment"),
+        owner: json_str(v, "owner"),
+        is_public: json_bool(v, "public") ?? false,
+        song_count: json_u64(v, "songCount") ?? 0u64,
+        duration: json_u64(v, "duration") ?? 0u64,
+        created: json_str(v, "created"),
+        changed: json_str(v, "changed"),
+        cover_art: json_str(v, "coverArt"),
+        allowed_users: json_str_list(v, "allowedUser"),
+        entries: decode_song_list(v, "entry"),
+    }
+}
+
+priv fn decode_search_result3(v: std.json.Value) -> SearchResult3 {
+    SearchResult3 {
+        artists: decode_artist_list(v, "artist"),
+        albums: decode_album_list(v, "album"),
+        songs: decode_song_list(v, "song"),
+    }
+}
+
+priv fn decode_starred2(v: std.json.Value) -> Starred2 {
+    Starred2 {
+        artists: decode_artist_list(v, "artist"),
+        albums: decode_album_list(v, "album"),
+        songs: decode_song_list(v, "song"),
+    }
+}
+
+priv fn decode_now_playing_entry(v: std.json.Value) -> NowPlayingEntry {
+    NowPlayingEntry {
+        username: json_str_or_empty(v, "username"),
+        minutes_ago: json_u64(v, "minutesAgo") ?? 0u64,
+        player_id: json_str(v, "playerId"),
+        player_name: json_str(v, "playerName"),
+        song: decode_song(v),
+    }
+}
+
+priv fn decode_structured_lyrics(v: std.json.Value) -> StructuredLyrics {
+    let lines: Vec<LyricsLine> = []
+    json_for_each_item(v, "line", { item =>
+        if item.is_object() {
+            lines.push(LyricsLine {
+                start_ms: json_u64(item, "start"),
+                value: json_str_or_empty(item, "value"),
+            })
+        }
+    })
+    StructuredLyrics {
+        display_artist: json_str(v, "displayArtist"),
+        display_title: json_str(v, "displayTitle"),
+        lang: json_str(v, "lang"),
+        offset_ms: json_i64(v, "offset"),
+        synced: json_bool(v, "synced") ?? false,
+        lines,
+    }
+}
+
+priv fn decode_play_queue(v: std.json.Value) -> PlayQueue {
+    PlayQueue {
+        current: json_str(v, "current"),
+        position_ms: json_u64(v, "position"),
+        username: json_str(v, "username"),
+        changed: json_str(v, "changed"),
+        changed_by: json_str(v, "changedBy"),
+        entries: decode_song_list(v, "entry"),
+    }
+}

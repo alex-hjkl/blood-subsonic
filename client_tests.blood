@@ -1,0 +1,343 @@
+/// Deterministic unit tests for all Client endpoints using `http.Client.Stub` and `Random.Fixed`.
+namespace subsonic
+
+priv fn stub_client() -> Client fails { Error } {
+    Client.new(Config {
+        base_url: "https://music.example.test",
+        auth: Auth.token("alice", "super-secret-pw"),
+        client_name: "test-player",
+        user_agent: .Some("blood-subsonic-tests/0.1"),
+    })?
+}
+
+test "system endpoints: ping, extensions, license, scan, and user" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/ping", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.54.0","openSubsonic":true}}"#)
+        http.ClientStubCtrl.on_get("/rest/getOpenSubsonicExtensions", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","openSubsonicExtensions":[{"name":"formPost","versions":[1]},{"name":"apiKeyAuthentication","versions":[1]},{"name":"songLyrics","versions":[1]}]}}"#)
+        http.ClientStubCtrl.on_get("/rest/getLicense", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","license":{"valid":true,"email":"a@b.test"}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getScanStatus", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","scanStatus":{"scanning":false,"count":1234,"folderCount":2}}}"#)
+        http.ClientStubCtrl.on_get("/rest/startScan", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","scanStatus":{"scanning":true,"count":1234}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getUser", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","user":{"username":"alice","adminRole":true,"streamRole":true,"folder":[1,2]}}}"#)
+
+        let c: Client = stub_client()?
+        let info: ServerInfo = c.ping()?
+        assert info.open_subsonic
+        assert info.server_type == .Some("navidrome")
+
+        let exts: Vec<OpenSubsonicExtension> = c.get_open_subsonic_extensions()?
+        assert exts.len() == 3u64
+        assert supports_extension(exts.view_of(), "formPost", 1u64)
+        assert supports_extension(exts.view_of(), "songLyrics", 1u64)
+        assert !supports_extension(exts.view_of(), "transcodeOffset", 1u64)
+
+        let lic: License = c.get_license()?
+        assert lic.valid
+        assert lic.email == .Some("a@b.test")
+
+        let st: ScanStatus = c.get_scan_status()?
+        assert !st.scanning
+        assert st.count == .Some(1234u64)
+
+        let started: ScanStatus = c.start_scan()?
+        assert started.scanning
+
+        let user: User = c.get_user("alice")?
+        assert user.username == "alice"
+        assert user.admin_role
+        assert user.stream_role
+        assert user.folders == [1u64, 2u64]
+
+        let reqs: Vec<http.ClientRequest> = http.ClientStubCtrl.requests()
+        assert reqs.len() == 6u64
+        assert reqs[0].headers.get("User-Agent") == .Some("blood-subsonic-tests/0.1")
+    }
+}
+
+test "browsing endpoints: folders, genres, artists, album, song, lyrics, directory" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/getMusicFolders", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","musicFolders":{"musicFolder":[{"id":1,"name":"Music"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getGenres", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","genres":{"genre":[{"value":"Jazz","songCount":42,"albumCount":5}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getArtists", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","artists":{"ignoredArticles":"The El La","index":[{"name":"R","artist":[{"id":"ar-1","name":"Radiohead","albumCount":9}]}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getArtist", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","artist":{"id":"ar-1","name":"Radiohead","albumCount":1,"album":[{"id":"al-1","name":"OK Computer","songCount":12,"duration":3200,"year":1997}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getArtistInfo2", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","artistInfo2":{"biography":"English rock band.","similarArtist":[{"id":"ar-2","name":"Portishead"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getAlbum", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","album":{"id":"al-1","name":"OK Computer","songCount":2,"duration":600,"song":[{"id":"s-1","title":"Airbag"},{"id":"s-2","title":"Paranoid Android"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getAlbumInfo2", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","albumInfo":{"notes":"Third studio album."}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getSong", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","song":{"id":"s-1","title":"Airbag","duration":284}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getTopSongs", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","topSongs":{"song":[{"id":"s-2","title":"Paranoid Android"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getSimilarSongs2", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","similarSongs2":{"song":[{"id":"s-9","title":"Glory Box"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getLyricsBySongId", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","lyricsList":{"structuredLyrics":[{"lang":"eng","synced":true,"line":[{"start":12000,"value":"In the next world war"}]}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getMusicDirectory", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","directory":{"id":"dir-1","name":"Radiohead","child":[{"id":"al-1","isDir":true,"title":"OK Computer"}]}}}"#)
+
+        let c: Client = stub_client()?
+        assert c.get_music_folders()?.len() == 1u64
+        let genres: Vec<Genre> = c.get_genres()?
+        assert genres[0].name == "Jazz"
+        assert genres[0].song_count == 42u64
+
+        let idx: ArtistsIndex = c.get_artists(.None)?
+        assert idx.ignored_articles == "The El La"
+        assert idx.indices.len() == 1u64
+        assert idx.indices[0].artists[0].name == "Radiohead"
+
+        let artist: Artist = c.get_artist("ar-1")?
+        assert artist.albums.len() == 1u64
+        assert artist.albums[0].year == .Some(1997)
+
+        let info: ArtistInfo2 = c.get_artist_info2("ar-1", ArtistInfoOptions { count: .Some(5u64) })?
+        assert info.biography == .Some("English rock band.")
+        assert info.similar_artists.len() == 1u64
+
+        let album: Album = c.get_album("al-1")?
+        assert album.songs.len() == 2u64
+        assert album.songs[1].title == "Paranoid Android"
+
+        let al_info: AlbumInfo = c.get_album_info2("al-1")?
+        assert al_info.notes == .Some("Third studio album.")
+
+        assert c.get_song("s-1")?.duration == .Some(284u64)
+        assert c.get_top_songs("Radiohead", .Some(10u64))?.len() == 1u64
+        assert c.get_similar_songs2("ar-1", .Some(10u64))?.len() == 1u64
+
+        let lyrics: Vec<StructuredLyrics> = c.get_lyrics_by_song_id("s-1")?
+        assert lyrics.len() == 1u64
+        assert lyrics[0].synced
+        assert lyrics[0].lines[0].start_ms == .Some(12000u64)
+
+        let dir: Directory = c.get_music_directory("dir-1")?
+        assert dir.children.len() == 1u64
+        assert dir.children[0].is_dir
+    }
+}
+
+test "lists, search3, playlists, actions, and play queue" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/getAlbumList2", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","albumList2":{"album":[{"id":"al-1","name":"Discovery","songCount":14,"duration":3660}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getRandomSongs", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","randomSongs":{"song":[{"id":"s-1","title":"One More Time"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getSongsByGenre", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","songsByGenre":{"song":[{"id":"s-1","title":"One More Time"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getStarred2", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","starred2":{"artist":[{"id":"ar-1","name":"Daft Punk"}],"album":[{"id":"al-1","name":"Discovery"}],"song":[{"id":"s-1","title":"One More Time"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getNowPlaying", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","nowPlaying":{"entry":[{"id":"s-1","title":"One More Time","username":"alice","minutesAgo":2,"playerName":"blood-player"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/search3", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","searchResult3":{"artist":[{"id":"ar-1","name":"Daft Punk"}],"album":[],"song":[{"id":"s-1","title":"One More Time"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getPlaylists", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","playlists":{"playlist":[{"id":"pl-1","name":"Favorites","songCount":1,"duration":320,"public":true}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/getPlaylist", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","playlist":{"id":"pl-1","name":"Favorites","songCount":1,"duration":320,"entry":[{"id":"s-1","title":"One More Time"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/createPlaylist", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","playlist":{"id":"pl-2","name":"Road Trip","songCount":1,"duration":320}}}"#)
+        http.ClientStubCtrl.on_get("/rest/updatePlaylist", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/deletePlaylist", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/star", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/unstar", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/setRating", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/scrobble", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/getPlayQueue", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","playQueue":{"current":"s-1","position":45000,"username":"alice","entry":[{"id":"s-1","title":"One More Time"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/savePlayQueue", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+
+        let c: Client = stub_client()?
+        assert c.get_album_list2(AlbumListOptions { kind: .Frequent, size: .Some(10u64) })?.len() == 1u64
+        assert c.get_random_songs(RandomSongsOptions { size: .Some(5u64) })?.len() == 1u64
+        assert c.get_songs_by_genre("Electronic", GenreSongsOptions { count: .Some(5u64) })?.len() == 1u64
+
+        let starred: Starred2 = c.get_starred2(.None)?
+        assert starred.artists.len() == 1u64
+        assert starred.albums.len() == 1u64
+        assert starred.songs.len() == 1u64
+
+        let np: Vec<NowPlayingEntry> = c.get_now_playing()?
+        assert np.len() == 1u64
+        assert np[0].username == "alice"
+        assert np[0].player_name == .Some("blood-player")
+
+        let sr: SearchResult3 = c.search3("Daft", SearchOptions { song_count: .Some(10u64) })?
+        assert sr.artists.len() == 1u64
+        assert sr.songs.len() == 1u64
+
+        assert c.get_playlists(.None)?.len() == 1u64
+        assert c.get_playlist("pl-1")?.entries.len() == 1u64
+        let created: Option<Playlist> = c.create_playlist("Road Trip", ["s-1"])?
+        assert created is .Some(Playlist { id: "pl-2", .. })
+        c.update_playlist(UpdatePlaylistOptions {
+            playlist_id: "pl-2",
+            name: .Some("Road Trip 2026"),
+            song_ids_to_add: ["s-2"],
+            song_indices_to_remove: [0u64],
+        })?
+        c.delete_playlist("pl-2")?
+
+        c.star(StarTarget.song("s-1"))?
+        c.unstar(StarTarget.album("al-1"))?
+        c.set_rating("s-1", 5u8)?
+        c.scrobble("s-1", ScrobbleOptions { submission: true, time_ms: .Some(1700000000000u64) })?
+
+        let pq: Option<PlayQueue> = c.get_play_queue()?
+        assert pq is .Some(PlayQueue { current: .Some("s-1"), position_ms: .Some(45000u64), .. })
+        c.save_play_queue(SavePlayQueueOptions {
+            song_ids: ["s-1"],
+            current: .Some("s-1"),
+            position_ms: .Some(12000u64),
+        })?
+
+        // Validation guards
+        let bad_rating = try c.set_rating("s-1", 6u8)
+        assert bad_rating.is_err()
+        let empty_star = try c.star(StarTarget {})
+        assert empty_star.is_err()
+    }
+}
+
+test "RequestMethod.PostForm sends application/x-www-form-urlencoded POST body" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on(
+            .Post,
+            .Exact { path: "/rest/ping" },
+            200u16,
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","openSubsonic":true}}"#,
+        )
+        let c: Client = Client.new(Config {
+            base_url: "https://music.example.test",
+            auth: Auth.api_key("my-api-key"),
+            request_method: .PostForm,
+        })?
+        let info: ServerInfo = c.ping()?
+        assert info.open_subsonic
+
+        let reqs: Vec<http.ClientRequest> = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1u64
+        assert reqs[0].method == .Post
+        assert reqs[0].url == "https://music.example.test/rest/ping"
+        assert reqs[0].headers.get("Content-Type") == .Some("application/x-www-form-urlencoded")
+        match reqs[0].body {
+            .Text { data } => {
+                assert data.contains("apiKey=my-api-key")
+                assert data.contains("f=json")
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "media URLs, cover art fetch, JSON error on binary endpoint, and incremental streaming" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        let img_headers: http.ClientHeaders = http.ClientHeaders.new()
+        img_headers.set("Content-Type", "image/jpeg")?
+        img_headers.set("Content-Length", "4")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(
+            .Get,
+            .Exact { path: "/rest/getCoverArt" },
+            200u16,
+            move img_headers,
+            [0xffu8, 0xd8u8, 0xffu8, 0xe0u8],
+        ))
+
+        let err_headers: http.ClientHeaders = http.ClientHeaders.new()
+        err_headers.set("Content-Type", "application/json")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(
+            .Get,
+            .Exact { path: "/rest/download" },
+            200u16,
+            move err_headers,
+            std.bytes.of_str(r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":70,"message":"Song not found"}}}"#),
+        ))
+
+        let audio_headers: http.ClientHeaders = http.ClientHeaders.new()
+        audio_headers.set("Content-Type", "audio/flac")?
+        audio_headers.set("Content-Length", "10")?
+        http.ClientStubCtrl.set_chunk_size(4u64)
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(
+            .Get,
+            .Exact { path: "/rest/stream" },
+            200u16,
+            move audio_headers,
+            std.bytes.of_str("0123456789"),
+        ))
+
+        let c: Client = stub_client()?
+        let surl: str = c.stream_url("s-1", StreamOptions { format: .Some("opus"), max_bit_rate: .Some(192u64) })?
+        assert surl.contains("/rest/stream?")
+        assert surl.contains("id=s-1")
+        assert surl.contains("format=opus")
+        assert surl.contains("maxBitRate=192")
+        assert !surl.contains("f=json")
+
+        let art: MediaBytes = c.fetch_cover_art("al-1", .Some(300u64))?
+        assert art.data == [0xffu8, 0xd8u8, 0xffu8, 0xe0u8]
+        assert art.content_type == .Some("image/jpeg")
+        assert art.content_length == .Some(4u64)
+
+        let dl_res = try c.fetch_download("missing", .None)
+        match dl_res {
+            .Err { error: err } => assert err.is_not_found(),
+            .Ok { .. } => assert false,
+        }
+
+        let stream: MediaStream = c.open_stream("s-1", StreamOptions {})?
+        assert stream.content_type == .Some("audio/flac")
+        assert stream.content_length == .Some(10u64)
+        let collected: Vec<u8> = []
+        {
+            defer stream.close()
+            loop {
+                let chunk: http.ClientBodyChunk = stream.read_chunk(16u64)?
+                for i in 0..chunk.data.len() {
+                    collected.push(chunk.data[i])
+                }
+                if chunk.done { break }
+            }
+        }
+        assert collected == std.bytes.of_str("0123456789")
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+}
+
+test "HTTP errors, timeouts, and cancellation map cleanly and redact credentials" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/ping", 503u16, "unavailable")
+        http.ClientStubCtrl.add_route(http.StubRoute.err(
+            .Get,
+            .Exact { path: "/rest/getGenres" },
+            .Timeout { phase: .Header },
+        ))
+        http.ClientStubCtrl.add_route(http.StubRoute.err(
+            .Get,
+            .Exact { path: "/rest/getArtists" },
+            .Cancelled,
+        ))
+
+        let c: Client = stub_client()?
+
+        match try c.ping() {
+            .Err { error: err } => {
+                assert err.is_retryable()
+                let shown: str = std.text.show(err)
+                assert shown.contains("503")
+                assert shown.contains("t=REDACTED")
+                assert shown.contains("s=REDACTED")
+                assert !shown.contains("super-secret-pw")
+            },
+            .Ok { .. } => assert false,
+        }
+
+        match try c.get_genres() {
+            .Err { error: err } => {
+                assert err.is_timeout()
+                assert err.is_retryable()
+                assert std.text.show(err).contains("t=REDACTED")
+            },
+            .Ok { .. } => assert false,
+        }
+
+        match try c.get_artists(.None) {
+            .Err { error: err } => {
+                assert err.is_cancelled()
+                assert !err.is_retryable()
+            },
+            .Ok { .. } => assert false,
+        }
+    }
+}
+
+test "call_raw supports custom and future OpenSubsonic endpoints" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/getInternetRadioStations", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","internetRadioStations":{"internetRadioStation":[{"id":"r-1","name":"SomaFM"}]}}}"#)
+        let c: Client = stub_client()?
+        let raw: RawResponse = c.call_raw("getInternetRadioStations", [])?
+        assert raw.server.status == "ok"
+        assert raw.body.get_view("internetRadioStations") is .Some(_)
+    }
+}

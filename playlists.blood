@@ -1,0 +1,89 @@
+/// Playlist management endpoints (`getPlaylists`, `getPlaylist`, `createPlaylist`,
+/// `updatePlaylist`, `deletePlaylist`).
+namespace subsonic
+
+/// Fields to modify in [[Client.update_playlist]].
+@derive(std.Eq)
+pub struct UpdatePlaylistOptions {
+    pub playlist_id: str,
+    pub name: Option<str> = .None,
+    pub comment: Option<str> = .None,
+    pub is_public: Option<bool> = .None,
+    pub song_ids_to_add: Vec<str> = [],
+    pub song_indices_to_remove: Vec<u64> = [],
+}
+
+/// Returns all playlists visible to the authenticated user or `username` (`getPlaylists`).
+pub fn Client.get_playlists(
+    c: Client,
+    username: Option<str>,
+) -> Vec<Playlist> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = []
+    push_param_opt_str(mut params, "username", username)
+    let raw: RawResponse = c.call_raw("getPlaylists", params.view_of())?
+    let out: Vec<Playlist> = []
+    if raw.body.get_view("playlists") is .Some(wrapper) {
+        json_for_each_item(wrapper, "playlist", { item =>
+            if item.is_object() {
+                out.push(decode_playlist(item))
+            }
+        })
+    }
+    out
+}
+
+/// Returns a playlist and its track entries (`getPlaylist`).
+pub fn Client.get_playlist(c: Client, id: str) -> Playlist needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let raw: RawResponse = c.call_raw("getPlaylist", params.view_of())?
+    match raw.body.get_view("playlist") {
+        .Some(v) => decode_playlist(v),
+        .None => fail Error.Decode { detail: "missing 'playlist' object", endpoint: "getPlaylist" },
+    }
+}
+
+/// Creates a new playlist with `name` and optional initial `song_ids` (`createPlaylist`).
+///
+/// Returns the created [[Playlist]] when the server includes it (Subsonic 1.14+ / Navidrome),
+/// or `.None` on older servers that return an empty `ok` envelope.
+pub fn Client.create_playlist(
+    c: Client,
+    name: str,
+    song_ids: [str],
+) -> Option<Playlist> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("name", name)]
+    for i in 0..song_ids.len() {
+        params.push(Param.new("songId", song_ids[i]))
+    }
+    let raw: RawResponse = c.call_raw("createPlaylist", params.view_of())?
+    match raw.body.get_view("playlist") {
+        .Some(v) => .Some(decode_playlist(v)),
+        .None => .None,
+    }
+}
+
+/// Updates metadata and/or track membership of an existing playlist (`updatePlaylist`).
+pub fn Client.update_playlist(
+    c: Client,
+    options: UpdatePlaylistOptions,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("playlistId", options.playlist_id)]
+    push_param_opt_str(mut params, "name", options.name)
+    push_param_opt_str(mut params, "comment", options.comment)
+    push_param_opt_bool(mut params, "public", options.is_public)
+    for i in 0..options.song_ids_to_add.len() {
+        params.push(Param.new("songIdToAdd", options.song_ids_to_add[i]))
+    }
+    for i in 0..options.song_indices_to_remove.len() {
+        let idx_str: str = ""
+        std.text.push_u64(mut idx_str, options.song_indices_to_remove[i])
+        params.push(Param.new("songIndexToRemove", idx_str))
+    }
+    let _ = c.call_raw("updatePlaylist", params.view_of())?
+}
+
+/// Deletes a saved playlist (`deletePlaylist`).
+pub fn Client.delete_playlist(c: Client, id: str) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let _ = c.call_raw("deletePlaylist", params.view_of())?
+}

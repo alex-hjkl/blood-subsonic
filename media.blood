@@ -1,0 +1,96 @@
+/// Streaming, download, and cover art URL builders and binary fetchers.
+namespace subsonic
+
+/// Optional transcoding and playback parameters for `/rest/stream`.
+@derive(std.Eq)
+pub struct StreamOptions {
+    /// Maximum bitrate in kbps (`0` = no limit).
+    pub max_bit_rate: Option<u64> = .None,
+    /// Target transcoding format (e.g. `"mp3"`, `"opus"`, `"flac"`, `"raw"`).
+    pub format: Option<str> = .None,
+    /// Start offset in seconds (for seeking into transcoded streams).
+    pub time_offset: Option<u64> = .None,
+    /// Whether the server should estimate `Content-Length` when transcoding.
+    pub estimate_content_length: Option<bool> = .None,
+}
+
+priv fn build_stream_params(id: str, options: StreamOptions) -> Vec<Param> {
+    let params: Vec<Param> = [Param.new("id", id)]
+    push_param_opt_u64(mut params, "maxBitRate", options.max_bit_rate)
+    push_param_opt_str(mut params, "format", options.format)
+    push_param_opt_u64(mut params, "timeOffset", options.time_offset)
+    push_param_opt_bool(mut params, "estimateContentLength", options.estimate_content_length)
+    params
+}
+
+/// Builds a signed `/rest/stream` URL suitable for passing to an external playback engine.
+pub fn Client.stream_url(
+    c: Client,
+    id: str,
+    options: StreamOptions,
+) -> str needs { std.sys.Random } fails { Error } {
+    let params: Vec<Param> = build_stream_params(id, options)
+    c.build_url("stream", params.view_of(), false)?
+}
+
+/// Builds a signed `/rest/download` URL for downloading the original unmodified audio file.
+pub fn Client.download_url(
+    c: Client,
+    id: str,
+) -> str needs { std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    c.build_url("download", params.view_of(), false)?
+}
+
+/// Builds a signed `/rest/getCoverArt` URL for album, artist, playlist, or track artwork.
+pub fn Client.cover_art_url(
+    c: Client,
+    id: str,
+    size: Option<u64>,
+) -> str needs { std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    push_param_opt_u64(mut params, "size", size)
+    c.build_url("getCoverArt", params.view_of(), false)?
+}
+
+/// Opens an incremental audio stream (`/rest/stream`) without buffering the full track in RAM.
+///
+/// Uses streaming-friendly HTTP timeouts (no total transfer ceiling, idle timeout preserved).
+/// Call [[MediaStream.close]] (for example with `defer`) to release the connection.
+pub fn Client.open_stream(
+    c: Client,
+    id: str,
+    options: StreamOptions,
+) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = build_stream_params(id, options)
+    let stream_timeout: http.ClientTimeout = http.ClientTimeout {
+        connect_ms: c.timeout.connect_ms,
+        headers_ms: c.timeout.headers_ms,
+        total_ms: 0u64,
+        idle_ms: c.timeout.idle_ms,
+    }
+    open_binary_stream(c, "stream", params.view_of(), stream_timeout)?
+}
+
+/// Fetches cover artwork bytes (`/rest/getCoverArt`) into memory.
+pub fn Client.fetch_cover_art(
+    c: Client,
+    id: str,
+    size: Option<u64>,
+) -> MediaBytes needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    push_param_opt_u64(mut params, "size", size)
+    fetch_binary(c, "getCoverArt", params.view_of(), c.max_response_bytes)?
+}
+
+/// Downloads the original unmodified track bytes (`/rest/download`) into memory, bounded by
+/// `max_bytes` (or the client's `max_response_bytes` when `.None`).
+pub fn Client.fetch_download(
+    c: Client,
+    id: str,
+    max_bytes: Option<u64>,
+) -> MediaBytes needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let limit: u64 = max_bytes ?? c.max_response_bytes
+    fetch_binary(c, "download", params.view_of(), limit)?
+}

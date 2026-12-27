@@ -1,0 +1,18 @@
+/// Pure-Blood client library for the OpenSubsonic and Subsonic REST APIs.
+///
+/// Designed for music players, CLI tools, and automation in Blood, with first-class
+/// compatibility for Navidrome, Gonic, Airsonic, and other OpenSubsonic-compliant servers.
+///
+/// All network I/O flows through Blood's `http.Client` service and cryptographic salt generation
+/// flows through `std.sys.Random`, making every workflow deterministic and testable without
+/// external servers.
+namespace subsonic
+
+/// Default Subsonic REST protocol version sent in the `v` query parameter.
+pub const DEFAULT_API_VERSION: str = "1.16.1"
+
+/// Default client identifier sent in the `c` query parameter.
+pub const DEFAULT_CLIENT_NAME: str = "blood-subsonic"
+
+/// Default maximum buffered response body size in bytes (16 MiB).
+pub const DEFAULT_MAX_RESPONSE_BYTES: u64 = 16_777_216u64

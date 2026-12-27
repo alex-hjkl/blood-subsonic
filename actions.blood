@@ -1,0 +1,136 @@
+/// User annotations (starring, rating), scrobbling, and server-side play queue endpoints.
+namespace subsonic
+
+/// Target IDs for [[Client.star]] and [[Client.unstar]].
+@derive(std.Eq)
+pub struct StarTarget {
+    pub song_ids: Vec<str> = [],
+    pub album_ids: Vec<str> = [],
+    pub artist_ids: Vec<str> = [],
+}
+
+/// Convenience constructor targeting a single song.
+pub fn StarTarget.song(id: str) -> StarTarget {
+    StarTarget { song_ids: [id.clone()] }
+}
+
+/// Convenience constructor targeting a single album.
+pub fn StarTarget.album(id: str) -> StarTarget {
+    StarTarget { album_ids: [id.clone()] }
+}
+
+/// Convenience constructor targeting a single artist.
+pub fn StarTarget.artist(id: str) -> StarTarget {
+    StarTarget { artist_ids: [id.clone()] }
+}
+
+/// Options for [[Client.scrobble]].
+@derive(std.Eq, Copy)
+pub struct ScrobbleOptions {
+    /// `true` records a completed play; `false` sends a "now playing" notification.
+    pub submission: bool = true,
+    /// Optional Unix timestamp in milliseconds when playback started.
+    pub time_ms: Option<u64> = .None,
+}
+
+/// Parameters for [[Client.save_play_queue]].
+@derive(std.Eq)
+pub struct SavePlayQueueOptions {
+    pub song_ids: Vec<str> = [],
+    pub current: Option<str> = .None,
+    pub position_ms: Option<u64> = .None,
+}
+
+priv fn build_star_params(target: StarTarget) -> Vec<Param> fails { Error } {
+    if target.song_ids.is_empty() && target.album_ids.is_empty() && target.artist_ids.is_empty() {
+        fail Error.InvalidConfig { detail: "star/unstar requires at least one song, album, or artist ID" }
+    }
+    let params: Vec<Param> = []
+    for i in 0..target.song_ids.len() {
+        params.push(Param.new("id", target.song_ids[i]))
+    }
+    for i in 0..target.album_ids.len() {
+        params.push(Param.new("albumId", target.album_ids[i]))
+    }
+    for i in 0..target.artist_ids.len() {
+        params.push(Param.new("artistId", target.artist_ids[i]))
+    }
+    params
+}
+
+/// Attaches a star to one or more songs, albums, or artists (`star`).
+pub fn Client.star(
+    c: Client,
+    target: StarTarget,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = build_star_params(target)?
+    let _ = c.call_raw("star", params.view_of())?
+}
+
+/// Removes a star from one or more songs, albums, or artists (`unstar`).
+pub fn Client.unstar(
+    c: Client,
+    target: StarTarget,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = build_star_params(target)?
+    let _ = c.call_raw("unstar", params.view_of())?
+}
+
+/// Sets the user rating (`0..=5`, where `0` clears the rating) for a song, album, or artist
+/// (`setRating`).
+pub fn Client.set_rating(
+    c: Client,
+    id: str,
+    rating: u8,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    if rating > 5u8 {
+        fail Error.InvalidConfig { detail: "rating must be in 0..=5 (got $rating)" }
+    }
+    let rating_str: str = ""
+    std.text.push_u64(mut rating_str, rating.to_u64())
+    let params: Vec<Param> = [
+        Param.new("id", id),
+        Param.new("rating", rating_str),
+    ]
+    let _ = c.call_raw("setRating", params.view_of())?
+}
+
+/// Registers a track as currently playing (`submission: false`) or played (`submission: true`)
+/// (`scrobble`).
+pub fn Client.scrobble(
+    c: Client,
+    id: str,
+    options: ScrobbleOptions,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [
+        Param.new("id", id),
+        Param.new("submission", if options.submission { "true" } else { "false" }),
+    ]
+    push_param_opt_u64(mut params, "time", options.time_ms)
+    let _ = c.call_raw("scrobble", params.view_of())?
+}
+
+/// Returns the user's saved play queue, or `.None` if no play queue is stored (`getPlayQueue`).
+pub fn Client.get_play_queue(
+    c: Client,
+) -> Option<PlayQueue> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getPlayQueue", [])?
+    match raw.body.get_view("playQueue") {
+        .Some(v) => if v.is_object() { .Some(decode_play_queue(v)) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Saves the user's play queue on the server (`savePlayQueue`).
+pub fn Client.save_play_queue(
+    c: Client,
+    options: SavePlayQueueOptions,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = []
+    for i in 0..options.song_ids.len() {
+        params.push(Param.new("id", options.song_ids[i]))
+    }
+    push_param_opt_str(mut params, "current", options.current)
+    push_param_opt_u64(mut params, "position", options.position_ms)
+    let _ = c.call_raw("savePlayQueue", params.view_of())?
+}

@@ -1,0 +1,173 @@
+/// Library browsing endpoints (ID3 artists/albums/songs, genres, folders, info, lyrics).
+namespace subsonic
+
+/// Optional parameters for [[Client.get_artist_info2]].
+@derive(std.Eq, Copy)
+pub struct ArtistInfoOptions {
+    pub count: Option<u64> = .None,
+    pub include_not_present: Option<bool> = .None,
+}
+
+/// Returns all configured top-level music folders (`getMusicFolders`).
+pub fn Client.get_music_folders(
+    c: Client,
+) -> Vec<MusicFolder> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getMusicFolders", [])?
+    let out: Vec<MusicFolder> = []
+    if raw.body.get_view("musicFolders") is .Some(wrapper) {
+        json_for_each_item(wrapper, "musicFolder", { item =>
+            if item.is_object() {
+                out.push(decode_music_folder(item))
+            }
+        })
+    }
+    out
+}
+
+/// Returns all genres in the library (`getGenres`).
+pub fn Client.get_genres(c: Client) -> Vec<Genre> needs { http.Client, std.sys.Random } fails { Error } {
+    let raw: RawResponse = c.call_raw("getGenres", [])?
+    let out: Vec<Genre> = []
+    if raw.body.get_view("genres") is .Some(wrapper) {
+        json_for_each_item(wrapper, "genre", { item =>
+            if item.is_object() {
+                out.push(decode_genre(item))
+            }
+        })
+    }
+    out
+}
+
+/// Returns all artists organized in alphabetical index buckets (`getArtists`).
+pub fn Client.get_artists(
+    c: Client,
+    music_folder_id: Option<str>,
+) -> ArtistsIndex needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = []
+    push_param_opt_str(mut params, "musicFolderId", music_folder_id)
+    let raw: RawResponse = c.call_raw("getArtists", params.view_of())?
+    match raw.body.get_view("artists") {
+        .Some(v) => decode_artists_index(v),
+        .None => ArtistsIndex {},
+    }
+}
+
+/// Returns details and albums for a single ID3 artist (`getArtist`).
+pub fn Client.get_artist(c: Client, id: str) -> Artist needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let raw: RawResponse = c.call_raw("getArtist", params.view_of())?
+    match raw.body.get_view("artist") {
+        .Some(v) => decode_artist(v),
+        .None => fail Error.Decode { detail: "missing 'artist' object", endpoint: "getArtist" },
+    }
+}
+
+/// Returns extended biography, images, and similar artists for an ID3 artist (`getArtistInfo2`).
+pub fn Client.get_artist_info2(
+    c: Client,
+    id: str,
+    options: ArtistInfoOptions,
+) -> ArtistInfo2 needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    push_param_opt_u64(mut params, "count", options.count)
+    push_param_opt_bool(mut params, "includeNotPresent", options.include_not_present)
+    let raw: RawResponse = c.call_raw("getArtistInfo2", params.view_of())?
+    match raw.body.get_view("artistInfo2") {
+        .Some(v) => decode_artist_info2(v),
+        .None => ArtistInfo2 {},
+    }
+}
+
+/// Returns details and songs for a single ID3 album (`getAlbum`).
+pub fn Client.get_album(c: Client, id: str) -> Album needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let raw: RawResponse = c.call_raw("getAlbum", params.view_of())?
+    match raw.body.get_view("album") {
+        .Some(v) => decode_album(v),
+        .None => fail Error.Decode { detail: "missing 'album' object", endpoint: "getAlbum" },
+    }
+}
+
+/// Returns album notes, MusicBrainz ID, and external cover links (`getAlbumInfo2`).
+pub fn Client.get_album_info2(
+    c: Client,
+    id: str,
+) -> AlbumInfo needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let raw: RawResponse = c.call_raw("getAlbumInfo2", params.view_of())?
+    match raw.body.get_view("albumInfo") {
+        .Some(v) => decode_album_info(v),
+        .None => AlbumInfo {},
+    }
+}
+
+/// Returns details for a single song (`getSong`).
+pub fn Client.get_song(c: Client, id: str) -> Song needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let raw: RawResponse = c.call_raw("getSong", params.view_of())?
+    match raw.body.get_view("song") {
+        .Some(v) => decode_song(v),
+        .None => fail Error.Decode { detail: "missing 'song' object", endpoint: "getSong" },
+    }
+}
+
+/// Returns top songs for the named artist (`getTopSongs`).
+pub fn Client.get_top_songs(
+    c: Client,
+    artist: str,
+    count: Option<u64>,
+) -> Vec<Song> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("artist", artist)]
+    push_param_opt_u64(mut params, "count", count)
+    let raw: RawResponse = c.call_raw("getTopSongs", params.view_of())?
+    match raw.body.get_view("topSongs") {
+        .Some(v) => decode_song_list(v, "song"),
+        .None => [],
+    }
+}
+
+/// Returns songs similar to `id` (artist, album, or song ID) using ID3 tags (`getSimilarSongs2`).
+pub fn Client.get_similar_songs2(
+    c: Client,
+    id: str,
+    count: Option<u64>,
+) -> Vec<Song> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    push_param_opt_u64(mut params, "count", count)
+    let raw: RawResponse = c.call_raw("getSimilarSongs2", params.view_of())?
+    match raw.body.get_view("similarSongs2") {
+        .Some(v) => decode_song_list(v, "song"),
+        .None => [],
+    }
+}
+
+/// Returns synced or unsynced structured lyrics for a song (`getLyricsBySongId`, OpenSubsonic).
+pub fn Client.get_lyrics_by_song_id(
+    c: Client,
+    id: str,
+) -> Vec<StructuredLyrics> needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let raw: RawResponse = c.call_raw("getLyricsBySongId", params.view_of())?
+    let out: Vec<StructuredLyrics> = []
+    if raw.body.get_view("lyricsList") is .Some(wrapper) {
+        json_for_each_item(wrapper, "structuredLyrics", { item =>
+            if item.is_object() {
+                out.push(decode_structured_lyrics(item))
+            }
+        })
+    }
+    out
+}
+
+/// Returns a directory listing for folder-based browsing (`getMusicDirectory`).
+pub fn Client.get_music_directory(
+    c: Client,
+    id: str,
+) -> Directory needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    let raw: RawResponse = c.call_raw("getMusicDirectory", params.view_of())?
+    match raw.body.get_view("directory") {
+        .Some(v) => decode_directory(v),
+        .None => fail Error.Decode { detail: "missing 'directory' object", endpoint: "getMusicDirectory" },
+    }
+}

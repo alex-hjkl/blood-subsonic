@@ -1,0 +1,167 @@
+/// Unit tests for resilient JSON decoding across Navidrome, OpenSubsonic, and legacy server quirks.
+namespace subsonic
+
+test "parse_subsonic_envelope decodes Navidrome OpenSubsonic metadata" {
+    let payload: str = r#"{
+        "subsonic-response": {
+            "status": "ok",
+            "version": "1.16.1",
+            "type": "navidrome",
+            "serverVersion": "0.54.3 (abc1234)",
+            "openSubsonic": true
+        }
+    }"#
+    let raw: RawResponse = parse_subsonic_envelope(payload, "ping")?
+    assert raw.server.status == "ok"
+    assert raw.server.version == "1.16.1"
+    assert raw.server.server_type == .Some("navidrome")
+    assert raw.server.server_version == .Some("0.54.3 (abc1234)")
+    assert raw.server.open_subsonic
+}
+
+test "parse_subsonic_envelope maps Subsonic and OpenSubsonic API error codes" {
+    let cases: Vec<(i64, ApiErrorCode, bool, bool)> = [
+        (0, .Generic, false, false),
+        (10, .RequiredParameterMissing, false, false),
+        (20, .IncompatibleClientProtocol, false, false),
+        (30, .IncompatibleServerProtocol, false, false),
+        (40, .WrongCredentials, true, false),
+        (41, .TokenAuthNotSupported, true, false),
+        (42, .MechanismNotSupported, true, false),
+        (43, .ConflictingAuth, true, false),
+        (44, .InvalidApiKey, true, false),
+        (50, .NotAuthorized, true, false),
+        (60, .TrialExpired, false, false),
+        (70, .DataNotFound, false, true),
+        (99, .Other { code: 99 }, false, false),
+    ]
+    for i in 0..cases.len() {
+        let (code_num, expected_code, want_auth, want_not_found) = cases[i]
+        let payload: str = "{\"subsonic-response\":{\"status\":\"failed\",\"version\":\"1.16.1\",\"error\":{\"code\":$code_num,\"message\":\"boom\"}}}"
+        let res = try parse_subsonic_envelope(payload, "getSong")
+        match res {
+            .Err { error: err } => {
+                assert err == Error.Api { code: expected_code, message: "boom", endpoint: "getSong" }
+                assert err.is_auth_error() == want_auth
+                assert err.is_not_found() == want_not_found
+                assert !err.is_retryable()
+            },
+            .Ok { .. } => assert false,
+        }
+    }
+}
+
+test "decode_song tolerates OpenSubsonic extensions, nulls, and stringified numbers" {
+    let payload: str = r#"{
+        "subsonic-response": {
+            "status": "ok",
+            "version": "1.16.1",
+            "song": {
+                "id": "tr-42",
+                "title": "Nude",
+                "album": "In Rainbows",
+                "artist": "Radiohead",
+                "track": "3",
+                "year": "2007",
+                "duration": 255,
+                "bitRate": "1024",
+                "bitDepth": 24,
+                "samplingRate": 48000,
+                "channelCount": 2,
+                "userRating": 5,
+                "averageRating": 4.8,
+                "playCount": 19,
+                "discNumber": 1,
+                "bpm": null,
+                "comment": null,
+                "genres": [{"name": "Alternative"}, {"name": "Art Rock"}],
+                "artists": [{"id": "ar-1", "name": "Radiohead"}],
+                "albumArtists": [{"id": "ar-1", "name": "Radiohead"}],
+                "contributors": [{"role": "producer", "artist": {"id": "ar-9", "name": "Nigel Godrich"}}],
+                "replayGain": {
+                    "trackGain": -7.25,
+                    "albumGain": -6.8,
+                    "trackPeak": 0.98,
+                    "albumPeak": 1.0
+                }
+            }
+        }
+    }"#
+    let raw: RawResponse = parse_subsonic_envelope(payload, "getSong")?
+    let song_val: std.json.Value = match raw.body.get_view("song") {
+        .Some(v) => v.to_owned(),
+        .None => { assert false; std.json.Value.Null },
+    }
+    let s: Song = decode_song(song_val)
+    assert s.id == "tr-42"
+    assert s.title == "Nude"
+    assert s.track == .Some(3u64)
+    assert s.year == .Some(2007)
+    assert s.duration == .Some(255u64)
+    assert s.bit_rate == .Some(1024u64)
+    assert s.bit_depth == .Some(24u64)
+    assert s.sampling_rate == .Some(48000u64)
+    assert s.channel_count == .Some(2u64)
+    assert s.user_rating == .Some(5u8)
+    assert s.bpm == .None
+    assert s.comment == .None
+    assert s.genres == ["Alternative", "Art Rock"]
+    assert s.artists.len() == 1u64
+    assert s.artists[0].name == "Radiohead"
+    assert s.contributors.len() == 1u64
+    assert s.contributors[0].role == "producer"
+    assert s.contributors[0].artist.name == "Nigel Godrich"
+    match s.replay_gain {
+        .Some(rg) => {
+            assert rg.track_gain == .Some(-7.25)
+            assert rg.album_gain == .Some(-6.8)
+        },
+        .None => assert false,
+    }
+}
+
+test "decode_album handles single-object song field and omitted empty arrays" {
+    let single_payload: str = r#"{
+        "subsonic-response": {
+            "status": "ok",
+            "version": "1.16.1",
+            "album": {
+                "id": "al-1",
+                "name": "Single Track EP",
+                "songCount": 1,
+                "duration": 180,
+                "song": { "id": "s-1", "title": "Solo" }
+            }
+        }
+    }"#
+    let raw: RawResponse = parse_subsonic_envelope(single_payload, "getAlbum")?
+    let al: Album = match raw.body.get_view("album") {
+        .Some(v) => decode_album(v),
+        .None => { assert false; Album { id: "" } },
+    }
+    assert al.id == "al-1"
+    assert al.songs.len() == 1u64
+    assert al.songs[0].title == "Solo"
+    assert al.genres.is_empty()
+
+    let empty_pl_payload: str = r#"{
+        "subsonic-response": {
+            "status": "ok",
+            "version": "1.16.1",
+            "playlist": {
+                "id": "pl-1",
+                "name": "Empty",
+                "songCount": 0,
+                "duration": 0,
+                "public": false
+            }
+        }
+    }"#
+    let raw2: RawResponse = parse_subsonic_envelope(empty_pl_payload, "getPlaylist")?
+    let pl: Playlist = match raw2.body.get_view("playlist") {
+        .Some(v) => decode_playlist(v),
+        .None => { assert false; Playlist { id: "" } },
+    }
+    assert pl.id == "pl-1"
+    assert pl.entries.is_empty()
+}

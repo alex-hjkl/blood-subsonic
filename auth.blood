@@ -1,0 +1,187 @@
+/// Authentication mechanisms, salted MD5 token computation, and query/form parameter encoding.
+namespace subsonic
+
+/// A single key/value query or form parameter passed to an OpenSubsonic endpoint.
+@derive(std.Eq, std.Show)
+pub struct Param {
+    pub key: str,
+    pub value: str,
+}
+
+/// Constructs a [[Param]] from `key` and `value`.
+pub fn Param.new(key: str, value: str) -> Param {
+    Param { key: key.clone(), value: value.clone() }
+}
+
+/// Authentication strategy for OpenSubsonic / Subsonic requests.
+///
+/// Secrets are stored inside [[std.Redacted]] so formatting or logging an `Auth`, `Config`, or
+/// `Client` never reveals passwords or API keys.
+pub enum Auth {
+    /// Recommended Subsonic 1.13+ salted MD5 token authentication (`u`, `t`, `s`).
+    /// Generates a fresh cryptographically random 12-byte (24-hex-char) salt per request.
+    Token {
+        username: str,
+        password: std.Redacted<str>,
+    },
+    /// OpenSubsonic API key authentication (`apiKey`).
+    ApiKey {
+        key: std.Redacted<str>,
+    },
+    /// Legacy password authentication (`u`, `p`). When `hex_encode` is `true` (default),
+    /// sends `p=enc:<hex>` instead of cleartext; use only with legacy servers over HTTPS.
+    LegacyPassword {
+        username: str,
+        password: std.Redacted<str>,
+        hex_encode: bool = true,
+    },
+    /// Unauthenticated requests (useful for initial `ping` or `getOpenSubsonicExtensions`).
+    Anonymous,
+}
+
+/// Creates a recommended salted-token [[Auth]] credential.
+pub fn Auth.token(username: str, password: str) -> Auth {
+    .Token {
+        username: username.clone(),
+        password: std.Redacted.new<str>(password.clone()),
+    }
+}
+
+/// Creates an OpenSubsonic API key [[Auth]] credential.
+pub fn Auth.api_key(key: str) -> Auth {
+    .ApiKey {
+        key: std.Redacted.new<str>(key.clone()),
+    }
+}
+
+/// Creates a legacy hex-encoded password [[Auth]] credential (`p=enc:<hex>`).
+pub fn Auth.legacy_password(username: str, password: str) -> Auth {
+    .LegacyPassword {
+        username: username.clone(),
+        password: std.Redacted.new<str>(password.clone()),
+        hex_encode: true,
+    }
+}
+
+impl std.Show for Auth {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Token { username, .. } => {
+                s.push("Auth.Token(username=")
+                s.push(username)
+                s.push(", password=<REDACTED>)")
+            },
+            .ApiKey { .. } => s.push("Auth.ApiKey(key=<REDACTED>)"),
+            .LegacyPassword { username, hex_encode, .. } => {
+                s.push("Auth.LegacyPassword(username=")
+                s.push(username)
+                s.push(", password=<REDACTED>, hex_encode=")
+                if hex_encode { s.push("true") } else { s.push("false") }
+                s.push(")")
+            },
+            .Anonymous => s.push("Auth.Anonymous"),
+        }
+    }
+}
+
+/// Computes the Subsonic salted token `MD5(password + salt)` as a 32-character lowercase hex
+/// string. Temporary password material is wiped before returning.
+pub fn compute_token(password: str, salt: str) -> str {
+    let combined: str = std.text.with_capacity(password.len() + salt.len())
+    combined.push(password)
+    combined.push(salt)
+    defer std.text.zeroize(mut combined)
+    let digest: [u8; 16] = std.crypto.md5(combined)
+    std.enc.hex_str(digest)
+}
+
+/// Generates a fresh 24-character lowercase hexadecimal salt from `std.sys.Random`.
+priv fn generate_salt() -> str needs { std.sys.Random } fails { Error } {
+    let raw: Vec<u8> = try {
+        std.sys.Random.bytes(12u64)?
+    } catch {
+        std.os.Errno { code } =>
+            fail Error.RandomFailed { detail: "random bytes unavailable (errno $code)" },
+    }
+    std.enc.hex_str(raw.view_of())
+}
+
+/// Encodes `password` in Subsonic's legacy `enc:<hex>` format.
+priv fn encode_legacy_password(password: str, hex_encode: bool) -> str {
+    if !hex_encode { return password.clone() }
+    let out: str = "enc:"
+    out.push(std.enc.hex_str(password))
+    out
+}
+
+/// Appends authentication parameters for `auth` into `out` using a fresh random salt when needed.
+priv fn append_auth_params(auth: Auth, mut out: Vec<Param>) needs { std.sys.Random } fails { Error } {
+    match auth {
+        .Token { username, password } => {
+            let salt: str = generate_salt()?
+            let token: str = compute_token(password.expose(), salt)
+            out.push(Param.new("u", username))
+            out.push(Param.new("t", token))
+            out.push(Param.new("s", salt))
+        },
+        .ApiKey { key } => {
+            let exposed: str = key.expose().to_owned()
+            out.push(Param.new("apiKey", exposed))
+        },
+        .LegacyPassword { username, password, hex_encode } => {
+            let exposed: str = password.expose().to_owned()
+            defer std.text.zeroize(mut exposed)
+            out.push(Param.new("u", username))
+            out.push(Param.new("p", encode_legacy_password(exposed, hex_encode)))
+        },
+        .Anonymous => (),
+    }
+}
+
+/// Appends authentication parameters using an explicit `salt` (for deterministic URL construction
+/// in tests or callers managing their own salts).
+priv fn append_auth_params_with_salt(auth: Auth, salt: str, mut out: Vec<Param>) {
+    match auth {
+        .Token { username, password } => {
+            let token: str = compute_token(password.expose(), salt)
+            out.push(Param.new("u", username))
+            out.push(Param.new("t", token))
+            out.push(Param.new("s", salt))
+        },
+        .ApiKey { key } => {
+            let exposed: str = key.expose().to_owned()
+            out.push(Param.new("apiKey", exposed))
+        },
+        .LegacyPassword { username, password, hex_encode } => {
+            let exposed: str = password.expose().to_owned()
+            defer std.text.zeroize(mut exposed)
+            out.push(Param.new("u", username))
+            out.push(Param.new("p", encode_legacy_password(exposed, hex_encode)))
+        },
+        .Anonymous => (),
+    }
+}
+
+/// Percent-encodes `params` into a query string (`k1=v1&k2=v2`) without a leading `?`.
+priv fn encode_query_params(params: [Param]) -> str {
+    let out: str = ""
+    for i in 0..params.len() {
+        if i > 0u64 { out.push("&") }
+        std.url.encode_component(mut out, params[i].key)
+        out.push("=")
+        std.url.encode_component(mut out, params[i].value)
+    }
+    out
+}
+
+/// Form-encodes `params` for `application/x-www-form-urlencoded` POST bodies.
+priv fn encode_form_params(params: [Param]) -> str {
+    let out: str = ""
+    for i in 0..params.len() {
+        if i > 0u64 { out.push("&") }
+        std.url.encode_form(mut out, params[i].key)
+        out.push("=")
+        std.url.encode_form(mut out, params[i].value)
+    }
+    out
+}
