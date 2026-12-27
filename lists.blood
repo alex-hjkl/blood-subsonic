@@ -179,3 +179,46 @@ pub fn Client.search3(
         .None => SearchResult3 {},
     }
 }
+
+@derive(Copy)
+pub struct PageOptions {
+    pub size: u64 = 500
+}
+
+pub struct SongPages {
+    priv client: Client
+    priv size: u64
+    priv offset: u64 = 0
+    priv seen: Set<u64> = Set.new<u64>()
+    priv done: bool = false
+}
+
+/// Enumerate songs on servers supporting empty search3 queries (including Navidrome).
+/// No I/O until next(). Drop the cursor between requests to cancel.
+pub fn Client.song_pages(c: Client, options: PageOptions) -> SongPages fails { Error } {
+    if options.size == 0 { fail .InvalidConfig { detail: "page size must be positive" } }
+    SongPages { client: c.clone(), size: options.size }
+}
+
+/// Advance by the actual response length, even when the server caps page size.
+/// An empty page ends iteration. Repeated pages fail instead of silently truncating the library.
+pub fn SongPages.next(mut pages: SongPages) -> Option<Vec<Song>>
+    needs { http.Client, std.sys.Random } fails { Error } {
+    if pages.done { return .None }
+    let page = pages.client.search3("", SearchOptions {
+        song_count: .Some(pages.size), song_offset: .Some(pages.offset),
+        artist_count: .Some(0), album_count: .Some(0)
+    })?
+    if page.songs.is_empty() { pages.done = true; return .None }
+    let hash = std.hash.Xxh64.new(0)
+    for song in page.songs {
+        hash.update("${song.id.len()}:")
+        hash.update(song.id)
+    }
+    if !pages.seen.insert(hash.finish()) {
+        pages.done = true
+        fail .Decode { endpoint: "search3", detail: "repeated song page" }
+    }
+    pages.offset += page.songs.len()
+    .Some(move page.songs)
+}

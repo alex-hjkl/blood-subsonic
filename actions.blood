@@ -194,3 +194,10 @@ pub fn Client.save_play_queue_by_index(
     push_param_opt_u64(mut params, "position", options.position_ms)
     let _ = c.call_raw("savePlayQueueByIndex", params.view_of())?
 }
+
+/// Set a single song's favorite state without affecting albums or artists.
+pub fn Client.set_song_starred(c: Client, id: str, starred: bool)
+    needs { http.Client, std.sys.Random } fails { Error } {
+    let target = StarTarget.song(id)
+    if starred { c.star(target)? } else { c.unstar(target)? }
+}

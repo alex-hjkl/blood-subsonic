@@ -137,3 +137,25 @@ With Navidrome 0.66.0 on PATH, run `python3 tests/navidrome.py`. Linux CI runs t
 ## License
 
 [MIT](LICENSE)
+
+## Library enumeration (0.3.0)
+
+Use the main branch or pin its commit for these APIs. On Navidrome and other
+servers supporting empty search3 queries, consume one page at a time.
+
+```blood
+let pages = client.song_pages(subsonic.PageOptions { size: 500 })?
+loop {
+    let .Some(songs) = pages.next()? else { break }
+    for song in songs { process(song) }
+}
+```
+
+The cursor advances by the number returned, including rows the caller skips.
+A short page may reflect server limits. An empty page finishes the scan.
+A repeated sequence of song IDs raises a Decode error and ends the cursor.
+Drop the cursor between requests to cancel. A transport failure leaves the
+offset unchanged for a retry. The server may change during enumeration, so
+deduplicate individual IDs when building an index.
+
+Use client.set_song_starred(id, true)? to favorite a song and false to undo it.

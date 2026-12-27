@@ -44,3 +44,7 @@ pub fn bench_search3_1000(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_search3_10000(mut b: std.perf.Bencher) -> u64 {
     run_search_decode(mut b, 10000u64)
 }
+
+pub fn bench_search3_100000(mut b: std.perf.Bencher) -> u64 {
+    run_search_decode(mut b, 100000u64)
+}
