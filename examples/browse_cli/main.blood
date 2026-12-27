@@ -49,17 +49,22 @@ priv fn run() -> u8 needs { http.Client, std.sys.Random, std.sys.Env, std.sys.St
         },
     }
 
-    let info: subsonic.ServerInfo = try {
-        client.ping()?
+    let caps: subsonic.ServerCapabilities = try {
+        client.discover()?
     } catch {
         err => {
-            std.sys.Stdio.eprintln("Ping failed: ${std.text.show(err)}")
+            std.sys.Stdio.eprintln("Discovery failed: ${std.text.show(err)}")
             return 1u8
         },
     }
-    let srv_type: str = info.server_type ?? "subsonic"
-    let srv_ver: str = info.server_version ?? "unknown"
-    std.sys.Stdio.write_out("Connected to $srv_type $srv_ver (API ${info.version}, openSubsonic=${info.open_subsonic})\n")?
+    let client: subsonic.Client = if caps.supports_form_post() {
+        client.with_request_method(.PostForm)
+    } else {
+        move client
+    }
+    let srv_type: str = caps.server.server_type ?? "subsonic"
+    let srv_ver: str = caps.server.server_version ?? "unknown"
+    std.sys.Stdio.write_out("Connected to $srv_type $srv_ver (API ${caps.server.version}, openSubsonic=${caps.server.open_subsonic}, formPost=${caps.supports_form_post()})\n")?
 
     let albums: Vec<subsonic.Album> = try {
         client.get_album_list2(subsonic.AlbumListOptions {

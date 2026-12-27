@@ -341,3 +341,127 @@ test "call_raw supports custom and future OpenSubsonic endpoints" {
         assert raw.body.get_view("internetRadioStations") is .Some(_)
     }
 }
+
+test "bookmarks, internet radio, shares, and playQueueByIndex endpoints" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/getBookmarks", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","bookmarks":{"bookmark":[{"position":91000,"username":"alice","comment":"chapter 2","entry":{"id":"ab-1","title":"Dune Part 1"}}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/createBookmark", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/deleteBookmark", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/getInternetRadioStations", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","internetRadioStations":{"internetRadioStation":[{"id":"rad-1","name":"Groove Salad","streamUrl":"https://ice.somafm.com/groovesalad","homePageUrl":"https://somafm.com"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/createInternetRadioStation", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/updateInternetRadioStation", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/deleteInternetRadioStation", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/getShares", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","shares":{"share":[{"id":"sh-1","url":"https://music.example.test/share/sh-1","description":"Weekend mix","visitCount":7,"entry":[{"id":"s-1","title":"Airbag"}]}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/createShare", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","shares":{"share":[{"id":"sh-2","url":"https://music.example.test/share/sh-2","description":"New share","visitCount":0}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/updateShare", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/deleteShare", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on_get("/rest/getPlayQueueByIndex", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","playQueueByIndex":{"currentIndex":1,"position":15000,"username":"alice","entry":[{"id":"s-1","title":"Track A"},{"id":"s-1","title":"Track A"}]}}}"#)
+        http.ClientStubCtrl.on_get("/rest/savePlayQueueByIndex", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+
+        let c: Client = stub_client()?
+
+        let bms: Vec<Bookmark> = c.get_bookmarks()?
+        assert bms.len() == 1u64
+        assert bms[0].position_ms == 91000u64
+        assert bms[0].comment == .Some("chapter 2")
+        assert bms[0].entry.title == "Dune Part 1"
+        c.create_bookmark("ab-1", 120000u64, .Some("chapter 3"))?
+        c.delete_bookmark("ab-1")?
+
+        let stations: Vec<InternetRadioStation> = c.get_internet_radio_stations()?
+        assert stations.len() == 1u64
+        assert stations[0].name == "Groove Salad"
+        assert stations[0].stream_url == "https://ice.somafm.com/groovesalad"
+        c.create_internet_radio_station("https://ice.somafm.com/dronezone", "Drone Zone", .Some("https://somafm.com"))?
+        c.update_internet_radio_station("rad-1", "https://ice.somafm.com/groovesalad", "Groove Salad HD", .None)?
+        c.delete_internet_radio_station("rad-1")?
+
+        let shares: Vec<Share> = c.get_shares()?
+        assert shares.len() == 1u64
+        assert shares[0].visit_count == 7u64
+        assert shares[0].entries.len() == 1u64
+        let created_share: Option<Share> = c.create_share(CreateShareOptions {
+            ids: ["s-1"],
+            description: .Some("New share"),
+        })?
+        assert created_share is .Some(Share { id: "sh-2", .. })
+        c.update_share(UpdateShareOptions { id: "sh-2", description: .Some("Updated") })?
+        c.delete_share("sh-2")?
+
+        let bad_share = try c.create_share(CreateShareOptions {})
+        assert bad_share.is_err()
+
+        let pq_idx: Option<PlayQueueByIndex> = c.get_play_queue_by_index()?
+        assert pq_idx is .Some(PlayQueueByIndex { current_index: .Some(1u64), position_ms: .Some(15000u64), .. })
+        c.save_play_queue_by_index(SavePlayQueueByIndexOptions {
+            song_ids: ["s-1", "s-1"],
+            current_index: .Some(1u64),
+            position_ms: .Some(15000u64),
+        })?
+    }
+}
+
+test "DX helpers: discover, fluent Client modifiers, all_artists, scrobble helpers, and byte-range read_all" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/ping", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","openSubsonic":true}}"#)
+        http.ClientStubCtrl.on_get("/rest/getOpenSubsonicExtensions", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","openSubsonicExtensions":[{"name":"formPost","versions":[1]},{"name":"songLyrics","versions":[1]}]}}"#)
+        http.ClientStubCtrl.on(.Post, .Exact { path: "/rest/scrobble" }, 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
+        http.ClientStubCtrl.on(.Post, .Exact { path: "/rest/getArtists" }, 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","artists":{"index":[{"name":"A","artist":[{"id":"1","name":"Aphex Twin"}]},{"name":"B","artist":[{"id":"2","name":"Burial"},{"id":"3","name":"Boards of Canada"}]}]}}}"#)
+
+        let range_headers: http.ClientHeaders = http.ClientHeaders.new()
+        range_headers.set("Content-Type", "audio/flac")?
+        range_headers.set("Content-Range", "bytes 2-5/10")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(
+            .Get,
+            .Exact { path: "/rest/stream" },
+            206u16,
+            move range_headers,
+            std.bytes.of_str("2345"),
+        ))
+
+        let c: Client = stub_client()?
+        let caps: ServerCapabilities = c.discover()?
+        assert caps.supports_form_post()
+        assert caps.supports_song_lyrics()
+        assert !caps.supports_api_key()
+
+        let c2: Client = c
+            .with_request_method(.PostForm)
+            .with_timeout(http.ClientTimeout { total_ms: 15_000 })
+            .with_max_response_bytes(4_194_304u64)?
+
+        c2.report_now_playing("s-1")?
+        c2.scrobble_played("s-1", .Some(1700000000000u64))?
+
+        let idx: ArtistsIndex = c2.get_artists(.None)?
+        assert idx.artist_count() == 3u64
+        let flat: Vec<Artist> = idx.all_artists()
+        assert flat.len() == 3u64
+        assert flat[0].name == "Aphex Twin"
+        assert flat[2].name == "Boards of Canada"
+
+        let stream: MediaStream = c2.open_stream("s-1", StreamOptions {
+            range: .Some(ByteRange.between(2u64, 5u64)),
+        })?
+        assert stream.status == 206u16
+        assert stream.content_range == .Some("bytes 2-5/10")
+        let bytes: Vec<u8> = stream.read_all(1024u64)?
+        assert bytes == std.bytes.of_str("2345")
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+
+        // Verify Range header was sent and invalid range fails before HTTP call
+        let reqs: Vec<http.ClientRequest> = http.ClientStubCtrl.requests()
+        assert reqs[reqs.len() - 1u64].headers.get("Range") == .Some("bytes=2-5")
+
+        let bad_range = try c2.open_stream("s-1", StreamOptions {
+            range: .Some(ByteRange.between(10u64, 5u64)),
+        })
+        match move bad_range {
+            .Ok { value: s } => {
+                s.close()
+                assert false
+            },
+            .Err { .. } => (),
+        }
+    }
+}

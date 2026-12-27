@@ -113,12 +113,26 @@ let client = subsonic.Client.new(subsonic.Config {
 })?
 ```
 
-## Streaming Audio Without Buffering
-
-`Client.open_stream` returns a `linear` `MediaStream` handle. Blood's compiler enforces that `stream.close()` is called on every control-flow path (including early `?` exits via `defer`):
+## Server Discovery & Upgrading to `formPost`
 
 ```blood
-let stream: subsonic.MediaStream = client.open_stream(song.id, subsonic.StreamOptions {})?
+let client: subsonic.Client = subsonic.Client.connect(url, user, pass)?
+let caps: subsonic.ServerCapabilities = client.discover()?
+let client: subsonic.Client = if caps.supports_form_post() {
+    client.with_request_method(.PostForm)
+} else {
+    move client
+}
+```
+
+## Streaming Audio Without Buffering
+
+`Client.open_stream` returns a `linear` `MediaStream` handle (optionally with a `ByteRange` for HTTP `206 Partial Content` seeking). Blood's compiler enforces that `stream.close()` is called on every control-flow path (including early `?` exits via `defer`), or you can drain a bounded slice with `stream.read_all(max_bytes)?`:
+
+```blood
+let stream: subsonic.MediaStream = client.open_stream(song.id, subsonic.StreamOptions {
+    range: .Some(subsonic.ByteRange.from(0u64)),
+})?
 defer stream.close()
 loop {
     let chunk: http.ClientBodyChunk = stream.read_chunk(16_384u64)?
@@ -141,13 +155,14 @@ let raw: subsonic.RawResponse = client.call_raw(
 
 | Category | Methods |
 |---|---|
-| **System & Discovery** | `ping`, `get_open_subsonic_extensions`, `supports_extension`, `get_license`, `get_scan_status`, `start_scan`, `get_user` |
-| **Browsing** | `get_music_folders`, `get_genres`, `get_artists`, `get_artist`, `get_artist_info2`, `get_album`, `get_album_info2`, `get_song`, `get_top_songs`, `get_similar_songs2`, `get_lyrics_by_song_id`, `get_music_directory` |
+| **System & Discovery** | `ping`, `discover`, `get_open_subsonic_extensions`, `supports_extension`, `get_license`, `get_scan_status`, `start_scan`, `get_user` |
+| **Browsing** | `get_music_folders`, `get_genres`, `get_artists` (`ArtistsIndex.all_artists`), `get_artist`, `get_artist_info2`, `get_album`, `get_album_info2`, `get_song`, `get_top_songs`, `get_similar_songs2`, `get_lyrics_by_song_id`, `get_music_directory` |
 | **Lists & Search** | `get_album_list2`, `get_random_songs`, `get_songs_by_genre`, `get_starred2`, `get_now_playing`, `search3` |
 | **Playlists** | `get_playlists`, `get_playlist`, `create_playlist`, `update_playlist`, `delete_playlist` |
-| **Annotations & Playback** | `star`, `unstar`, `set_rating`, `scrobble`, `get_play_queue`, `save_play_queue` |
-| **Media & Artwork** | `stream_url`, `download_url`, `cover_art_url`, `open_stream`, `fetch_cover_art`, `fetch_download` |
-| **Extensibility** | `call_raw`, `build_url`, `build_url_with_salt` |
+| **Annotations & Playback** | `star`, `unstar`, `set_rating`, `scrobble`, `report_now_playing`, `scrobble_played`, `get_play_queue`, `save_play_queue`, `get_play_queue_by_index`, `save_play_queue_by_index` |
+| **Bookmarks, Radio & Shares** | `get_bookmarks`, `create_bookmark`, `delete_bookmark`, `get_internet_radio_stations`, `create_internet_radio_station`, `update_internet_radio_station`, `delete_internet_radio_station`, `get_shares`, `create_share`, `update_share`, `delete_share` |
+| **Media & Artwork** | `stream_url`, `download_url`, `cover_art_url`, `open_stream` (with `ByteRange` / `MediaStream.read_all`), `fetch_cover_art`, `fetch_download` |
+| **Extensibility & Config** | `call_raw`, `build_url`, `build_url_with_salt`, `with_request_method`, `with_timeout`, `with_max_response_bytes`, `with_use_view_suffix` |
 
 ## Error Handling
 

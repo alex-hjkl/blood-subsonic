@@ -81,8 +81,19 @@ priv layer MockNavidromeEx: http.Exchange {
                 .Reply(http.Response { status: 200u16, content_type: "image/png", headers: "", body: http.Body.Bytes(bytes) })
             },
             6u32 => {
-                let bytes: Vec<u8> = std.bytes.of_str("fLaC-mock-audio-stream-payload")
-                .Reply(http.Response { status: 200u16, content_type: "audio/flac", headers: "", body: http.Body.Bytes(bytes) })
+                let full: str = "fLaC-mock-audio-stream-payload"
+                if req.header("range") is .Some(r) && r == "bytes=5-8" {
+                    let slice_bytes: Vec<u8> = std.bytes.of_str(full[5..9])
+                    .Reply(http.Response {
+                        status: 206u16,
+                        content_type: "audio/flac",
+                        headers: "Content-Range: bytes 5-8/30\r\n",
+                        body: http.Body.Bytes(slice_bytes),
+                    })
+                } else {
+                    let bytes: Vec<u8> = std.bytes.of_str(full)
+                    .Reply(http.Response { status: 200u16, content_type: "audio/flac", headers: "", body: http.Body.Bytes(bytes) })
+                }
             },
             _ => .Reply(http.Response.text(404u16, "not found")),
         }
@@ -196,6 +207,15 @@ test "end-to-end loopback HTTP integration against mock OpenSubsonic server" {
                 }
             }
             assert audio == std.bytes.of_str("fLaC-mock-audio-stream-payload")
+
+            // 6. Real HTTP 206 byte-range streaming via MediaStream.read_all
+            let partial: MediaStream = client.open_stream("s-1", StreamOptions {
+                range: .Some(ByteRange.between(5u64, 8u64)),
+            })?
+            assert partial.status == 206u16
+            assert partial.content_range == .Some("bytes 5-8/30")
+            let slice_data: Vec<u8> = partial.read_all(1024u64)?
+            assert slice_data == std.bytes.of_str("mock")
         }
     }
 }
