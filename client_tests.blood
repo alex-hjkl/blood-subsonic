@@ -463,5 +463,40 @@ test "DX helpers: discover, fluent Client modifiers, all_artists, scrobble helpe
             },
             .Err { .. } => (),
         }
+
+        // MediaStream.read_all enforces max_bytes, closes the handle, and redacts URL
+        let capped_stream: MediaStream = c2.open_stream("s-1", StreamOptions {})?
+        match try capped_stream.read_all(2u64) {
+            .Err { error: err } => {
+                let shown: str = std.text.show(err)
+                assert shown.contains("max_bytes")
+                assert shown.contains("t=REDACTED")
+                assert !shown.contains("super-secret-pw")
+            },
+            .Ok { .. } => assert false,
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+}
+
+test "Client can be cloned and shared across concurrent fork tasks" {
+    provide { std.tasks.PoolTasks, http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/ping", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","openSubsonic":true}}"#)
+        http.ClientStubCtrl.on_get("/rest/getGenres", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","genres":{"genre":[{"value":"Ambient","songCount":10,"albumCount":2}]}}}"#)
+
+        let c: Client = stub_client()?
+        let c_copy: Client = c.clone().with_timeout(http.ClientTimeout { total_ms: 10_000 })
+
+        scope {
+            let t1 = fork { c.ping()? }
+            let t2 = fork { c_copy.get_genres()? }
+            let r1 = t1.join()
+            let r2 = t2.join()
+            let info: ServerInfo = r1?
+            let genres: Vec<Genre> = r2?
+            assert info.open_subsonic
+            assert genres.len() == 1u64
+            assert genres[0].name == "Ambient"
+        }
     }
 }

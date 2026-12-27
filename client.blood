@@ -390,6 +390,7 @@ pub linear struct MediaStream {
     pub content_length: Option<u64>,
     pub content_range: Option<str>,
     priv endpoint: str,
+    priv redacted_url: str,
     priv body: http.BodyHandle,
 }
 
@@ -418,6 +419,7 @@ pub fn MediaStream.read_all(
     max_bytes: u64,
 ) -> Vec<u8> needs { http.Client } fails { Error } {
     let endpoint: str = s.endpoint.clone()
+    let safe_url: str = s.redacted_url.clone()
     defer s.close()
     let out: Vec<u8> = []
     loop {
@@ -426,7 +428,7 @@ pub fn MediaStream.read_all(
             fail Error.Transport {
                 detail: "stream exceeded max_bytes limit ($max_bytes bytes)",
                 endpoint,
-                url: "",
+                url: safe_url,
                 retryable: false,
             }
         }
@@ -524,6 +526,7 @@ priv fn open_binary_stream(
         content_length: cl,
         content_range: cr,
         endpoint: endpoint.clone(),
+        redacted_url: redact_url(url),
         body,
     }
 }

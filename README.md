@@ -125,6 +125,28 @@ let client: subsonic.Client = if caps.supports_form_post() {
 }
 ```
 
+## Retries, Redirects & Concurrency
+
+Because `subsonic.Client` delegates all HTTP traffic to Blood's `http.Client` service, you can compose `pkg/http` middleware layers (retries, redirects, custom default headers) without writing retry loops yourself, and share or `.clone()` `Client` across concurrent `fork` tasks:
+
+```blood
+provide {
+    http.Client.Host,
+    http.Client.Retry(http.RetryConfig.default()),
+    http.Client.Redirects(http.RedirectConfig.default()),
+} {
+    let client = subsonic.Client.connect("https://music.example.com", "alice", "sesame")?
+    scope {
+        let t1 = fork { client.get_artists(.None)? }
+        let t2 = fork { client.get_playlists(.None)? }
+        let r1 = t1.join()
+        let r2 = t2.join()
+        let artists = r1?
+        let playlists = r2?
+    }
+}
+```
+
 ## Streaming Audio Without Buffering
 
 `Client.open_stream` returns a `linear` `MediaStream` handle (optionally with a `ByteRange` for HTTP `206 Partial Content` seeking). Blood's compiler enforces that `stream.close()` is called on every control-flow path (including early `?` exits via `defer`), or you can drain a bounded slice with `stream.read_all(max_bytes)?`:
