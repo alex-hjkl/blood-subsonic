@@ -20,6 +20,8 @@ Designed for music players, CLI tools, and automation in Blood, with Navidrome c
 
 ## Installation
 
+Requires **Blood 0.0.25+** (and Clang 16+ for native builds).
+
 Add `blood-subsonic` to your Blood project with `blood pkg add`:
 
 ```sh
@@ -27,19 +29,17 @@ blood pkg add github:<owner>/blood-subsonic@v0.1.0
 blood pkg lock
 ```
 
-Or reference a local checkout in `package.blood`:
+`blood pkg add` will print the exact `caps` and transitive `grants` required by `http` (for `schedule`, `tls`, and `tls.io`).
+
+For local development inside a Blood workspace (`workspace.blood` at a common ancestor), list both packages in `workspace.blood` with the `http` grants and reference the library via `.Path`:
 
 ```blood
+// package.blood
 Package {
     name: "my_player"
     deps: [
         Dep { name: "subsonic", source: .Path { path: "../blood-subsonic" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    ]
-    grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }
 ```
@@ -132,8 +132,8 @@ Because `subsonic.Client` delegates all HTTP traffic to Blood's `http.Client` se
 ```blood
 provide {
     http.Client.Host,
-    http.Client.Retry(http.RetryConfig.default()),
-    http.Client.Redirects(http.RedirectConfig.default()),
+    http.Client.Retry(http.RetryConfig {}),
+    http.Client.Redirects(http.RedirectConfig {}),
 } {
     let client = subsonic.Client.connect("https://music.example.com", "alice", "sesame")?
     scope {
@@ -167,8 +167,8 @@ loop {
 
 ```blood
 let raw: subsonic.RawResponse = client.call_raw(
-    "getInternetRadioStations",
-    [],
+    "getPodcasts",
+    [subsonic.Param.new("includeEpisodes", "false")],
 )?
 // Inspect raw.body (std.json.Value) and raw.server (subsonic.ServerInfo)
 ```
@@ -213,7 +213,11 @@ Tests include:
 - **Deterministic unit tests** (`auth_tests.blood`, `models_tests.blood`, `client_tests.blood`) using `http.Client.Stub` and `std.sys.Random.Fixed`.
 - **End-to-end loopback HTTP integration tests** (`integration_tests.blood`) running an in-process mock OpenSubsonic/Navidrome server on `127.0.0.1:0` via `http.BoundServer`.
 
-See [examples/browse_cli/main.blood](examples/browse_cli/main.blood) for a complete runnable CLI example.
+Run the included CLI example ([examples/browse_cli/main.blood](examples/browse_cli/main.blood)) against your server:
+
+```sh
+SUBSONIC_URL=https://music.example.com SUBSONIC_USER=alice SUBSONIC_PASS=secret blood run browse_cli.main
+```
 
 ## License
 
