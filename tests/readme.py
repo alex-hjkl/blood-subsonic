@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(tmp, published):
-    manifest, main, lan, stream = re.findall(
+    manifest, main, lan, stream, pages = re.findall(
         r"^```blood\n(.*?)^```$", (ROOT / "README.md").read_text(), re.M | re.S
     )
     version = re.search(r'version: "([^"]+)"', (ROOT / "package.blood").read_text())[1]
@@ -39,8 +39,13 @@ def check(tmp, published):
     prefix, block = main.split("provide { http.Client.Host } {", 1)
     body, suffix = block.rsplit("\n    }", 1)
     lan_main = prefix + lan.replace("// Client code goes here.", body.strip()) + suffix
+    paging = (
+        "fn process(song: subsonic.Song) { let _ = song.id }\n"
+        "pub fn read_pages(client: subsonic.Client) "
+        "needs { http.Client, std.sys.Random } fails { subsonic.Error } {\n" + pages + "}\n"
+    )
     for program in (main, lan_main):
-        (app / "main.blood").write_text(program + "\n" + stream)
+        (app / "main.blood").write_text(program + "\n" + stream + "\n" + paging)
         subprocess.run(["blood", "check"], cwd=tmp, check=True)
         subprocess.run(["blood", "build", "--dev", "my_player.main", "-o", str(tmp / "player")],
                        cwd=tmp, check=True)
