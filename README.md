@@ -140,7 +140,7 @@ With Navidrome 0.66.0 on PATH, run `python3 tests/navidrome.py`. Linux CI runs t
 
 ## Library enumeration (0.3.0)
 
-Use the main branch or pin its commit for these APIs. On Navidrome and other
+These APIs require v0.3.0 or later. On Navidrome and other
 servers supporting empty search3 queries, consume one page at a time.
 
 ```blood
