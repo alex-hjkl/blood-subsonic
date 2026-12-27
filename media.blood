@@ -1,6 +1,163 @@
 /// Streaming, download, and cover art URL builders and binary fetchers.
 namespace subsonic
 
+/// Buffered binary media payload (e.g. cover art or downloaded track).
+@derive(std.Eq)
+pub struct MediaBytes {
+    pub data: Vec<u8>,
+    pub content_type: Option<str> = .None,
+    pub content_length: Option<u64> = .None,
+}
+
+/// Linear streaming handle for an open media response (e.g. `/rest/stream`).
+///
+/// Must be consumed by calling [[MediaStream.close]] (typically with `defer`).
+pub linear struct MediaStream {
+    pub status: u16,
+    pub content_type: Option<str>,
+    pub content_length: Option<u64>,
+    pub content_range: Option<str>,
+    priv endpoint: str,
+    priv redacted_url: str,
+    priv body: http.BodyHandle,
+}
+
+/// Reads up to `max_bytes` from the stream. Returns an empty `data` with `done: true` at EOF.
+pub fn MediaStream.read_chunk(
+    mut s: MediaStream,
+    max_bytes: u64,
+) -> http.ClientBodyChunk needs { http.Client } fails { Error } {
+    try {
+        http.Client.read_body(mut s.body, max_bytes)?
+    } catch {
+        err => fail map_http_error(err, s.endpoint),
+    }
+}
+
+/// Closes the underlying HTTP response body stream and releases its connection/slot.
+pub fn MediaStream.close(move s: MediaStream) needs { http.Client } {
+    let MediaStream { body, .. } = move s
+    http.Client.close_body_quiet(move body)
+}
+
+/// Drains the remainder of `s` into a `Vec<u8>` up to `max_bytes`, always closing `s`.
+/// Fails with `Error.Transport` if the stream yields more than `max_bytes`.
+pub fn MediaStream.read_all(
+    move s: MediaStream,
+    max_bytes: u64,
+) -> Vec<u8> needs { http.Client } fails { Error } {
+    let endpoint: str = s.endpoint.clone()
+    let safe_url: str = s.redacted_url.clone()
+    defer s.close()
+    let out: Vec<u8> = []
+    loop {
+        let chunk: http.ClientBodyChunk = s.read_chunk(16_384u64)?
+        if out.len() + chunk.data.len() > max_bytes {
+            fail Error.Transport {
+                detail: "stream exceeded max_bytes limit ($max_bytes bytes)",
+                endpoint,
+                url: safe_url,
+                retryable: false,
+            }
+        }
+        out.push_bytes(chunk.data.view_of())
+        if chunk.done { break }
+    }
+    out
+}
+
+/// Fetches a binary endpoint (e.g. `getCoverArt`, `download`) into memory.
+///
+/// If the server responds with `application/json` (which Subsonic servers do when returning an
+/// API error such as `DataNotFound` with HTTP 200), the JSON error envelope is parsed and
+/// returned as `Error.Api`.
+priv fn fetch_binary(
+    c: Client,
+    endpoint: str,
+    params: [Param],
+    max_bytes: u64,
+) -> MediaBytes needs { http.Client, std.sys.Random } fails { Error } {
+    let url: str = c.build_url(endpoint, params, true)?
+    let req: http.ClientRequest = configure_request(
+        c,
+        http.ClientRequest.get(url),
+        "*/*",
+        c.timeout,
+        max_bytes,
+        endpoint,
+    )?
+    let resp: http.ClientResponse = try {
+        http.Client.execute(req)?.filter_status_ok()?
+    } catch {
+        err => fail map_http_error(err, endpoint),
+    }
+    let ct: Option<str> = resp.header("content-type")
+    let kind = media_response_kind(ct)
+    if kind is .Document {
+        fail Error.Decode { detail: "expected media, received XML or HTML", endpoint: endpoint.clone() }
+    }
+    if kind is .Json {
+        let _ = parse_subsonic_envelope(resp.bytes(), endpoint)?
+        fail Error.Decode { detail: "expected binary response, got JSON envelope", endpoint: endpoint.clone() }
+    }
+    let cl: Option<u64> = parse_content_length(resp.header("content-length"))
+    MediaBytes {
+        data: resp.body,
+        content_type: ct,
+        content_length: cl,
+    }
+}
+
+priv fn read_small_error_body(
+    move body: http.BodyHandle,
+    endpoint: str,
+) -> Vec<u8> needs { http.Client } fails { Error } {
+    defer http.Client.close_body_quiet(move body)
+    let out: Vec<u8> = []
+    let limit: u64 = 65_536u64
+    loop {
+        let chunk: http.ClientBodyChunk = try {
+            http.Client.read_body(mut body, 16_384u64)?
+        } catch {
+            err => fail map_http_error(err, endpoint),
+        }
+        let n = std.num.min<u64>(chunk.data.len(), limit - out.len())
+        out.push_bytes(chunk.data.view_of()[0..n])
+        if chunk.done || out.len() >= limit { break }
+    }
+    out
+}
+
+@derive(Copy)
+priv enum MediaResponseKind {
+    Binary,
+    Json,
+    Document,
+}
+
+priv fn media_response_kind(ct: Option<str>) -> MediaResponseKind {
+    let value = ct ?? ""
+    let end = value.find(";") catch { NotFound { .. } => value.len() }
+    let mime = std.text.ascii_lower_str(value[0..end].trim())
+    if mime == "application/json" || mime == "text/json" || mime.ends_with("+json") {
+        .Json
+    } else if mime == "application/xml" || mime == "text/xml" || mime == "text/html" || mime == "application/xhtml+xml" {
+        .Document
+    } else {
+        .Binary
+    }
+}
+
+priv fn parse_content_length(raw: Option<str>) -> Option<u64> {
+    match raw {
+        .Some(v) => try { .Some(std.num.parse_u64(v.trim())?) } catch {
+            std.Malformed { .. } => .None,
+            std.Overflow { .. } => .None,
+        },
+        .None => .None,
+    }
+}
+
 /// Inclusive HTTP byte range (`Range: bytes=<start>-<end?>`) for seeking in raw audio streams.
 @derive(std.Eq, std.Show, Copy)
 pub struct ByteRange {
@@ -127,7 +284,56 @@ priv fn open_media(
         total_ms: 0u64,
         idle_ms: c.timeout.idle_ms,
     }
-    open_binary_stream(c, endpoint, params, stream_timeout, range_header)?
+    let url: str = c.build_url(endpoint, params, true)?
+    let req: http.ClientRequest = configure_request(
+        c,
+        http.ClientRequest.get(url),
+        "*/*",
+        stream_timeout,
+        c.max_response_bytes,
+        endpoint,
+    )?
+    if range_header is .Some(range_val) {
+        req = try {
+            req.with_header("Range", range_val)?
+        } catch {
+            err => fail Error.InvalidConfig { detail: "invalid Range header: ${std.text.show(err)}" },
+        }
+    }
+    let opened: http.OpenedResponse = try {
+        http.Client.open(req)?
+    } catch {
+        err => fail map_http_error(err, endpoint),
+    }
+    let (status, headers, body): (u16, http.ClientHeaders, http.BodyHandle) =
+        http.OpenedResponse.into_parts(move opened)
+    if status < 200u16 || status >= 300u16 {
+        http.Client.close_body_quiet(move body)
+        fail Error.HttpStatus { status, endpoint: endpoint.clone(), url: redact_url(url) }
+    }
+    let ct: Option<str> = headers.get("content-type")
+    let kind = media_response_kind(ct)
+    if kind is .Document {
+        http.Client.close_body_quiet(move body)
+        fail Error.Decode { detail: "expected media, received XML or HTML", endpoint: endpoint.clone() }
+    }
+    if kind is .Json {
+        // Subsonic servers often return HTTP 200 with a JSON error envelope on stream failure.
+        let err_bytes: Vec<u8> = read_small_error_body(move body, endpoint)?
+        let _ = parse_subsonic_envelope(err_bytes.view_of(), endpoint)?
+        fail Error.Decode { detail: "expected binary stream, got JSON envelope", endpoint: endpoint.clone() }
+    }
+    let cl: Option<u64> = parse_content_length(headers.get("content-length"))
+    let cr: Option<str> = headers.get("content-range")
+    MediaStream {
+        status,
+        content_type: ct,
+        content_length: cl,
+        content_range: cr,
+        endpoint: endpoint.clone(),
+        redacted_url: redact_url(url),
+        body,
+    }
 }
 
 /// Fetches cover artwork bytes (`/rest/getCoverArt`) into memory.

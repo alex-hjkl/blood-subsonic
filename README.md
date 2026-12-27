@@ -126,25 +126,25 @@ let client: subsonic.Client = if caps.supports_form_post() {
 }
 ```
 
-## Retries, Redirects & Concurrency
+## Retries & Concurrency
 
-Because `subsonic.Client` delegates all HTTP traffic to Blood's `http.Client` service, you can compose `pkg/http` middleware layers (retries, redirects, custom default headers) without writing retry loops yourself, and share or `.clone()` `Client` across concurrent `fork` tasks:
+Keep retry middleware scoped to reads. Subsonic uses GET for writes too. Retrying a failed `scrobble` or `updatePlaylist` can record a play or append a track twice if the response was lost. `Error.is_retryable()` indicates a transient failure only.
 
 ```blood
-provide {
-    http.Client.Host,
-    http.Client.Retry(http.RetryConfig {}),
-    http.Client.Redirects(http.RedirectConfig {}),
-} {
+provide { http.Client.Host } {
     let client = subsonic.Client.connect("https://music.example.com", "alice", "sesame")?
-    scope {
-        let t1 = fork { client.get_artists(.None)? }
-        let t2 = fork { client.get_playlists(.None)? }
-        let r1 = t1.join()
-        let r2 = t2.join()
-        let artists = r1?
-        let playlists = r2?
+    let retry = http.RetryConfig.backoff(http.BackoffOptions { attempts: 3u64 })
+    provide { http.Client.Retry(move retry) } {
+        scope {
+            let t1 = fork { client.get_artists(.None)? }
+            let t2 = fork { client.get_playlists(.None)? }
+            let r1 = t1.join()
+            let r2 = t2.join()
+            let artists = r1?
+            let playlists = r2?
+        }
     }
+    // Send writes outside the retry scope.
 }
 ```
 
@@ -217,6 +217,8 @@ blood check
 blood lint
 blood test
 ```
+
+For CPU and peak memory measurements run `blood bench --samples 9 --warmup-ms 200 --min-ms 200 -k bench_search3`. Each benchmark parses a synthetic JSON response and decodes 100, 1,000 or 10,000 songs. Fixture generation and HTTP are outside the timed loop.
 
 Tests include:
 - **Deterministic unit tests** (`auth_tests.blood`, `models_tests.blood`, `client_tests.blood`) using `http.Client.Stub` and `std.sys.Random.Fixed`.

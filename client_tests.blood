@@ -625,3 +625,67 @@ test "download exposes ignored ranges and closes an unsatisfiable range" {
         assert http.ClientStubCtrl.open_body_count() == 0u64
     }
 }
+
+test "retry middleware is scoped to reads to avoid replaying a scrobble" {
+    provide { std.sys.Clock.Test, http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/ping", 503u16, "")
+        http.ClientStubCtrl.on_get("/rest/scrobble", 503u16, "")
+        let c = stub_client()?
+        let retry = http.RetryConfig.backoff(http.BackoffOptions { attempts: 2u64, base_ms: 1u64, jitter: false })
+        provide { http.Client.Retry(move retry) } {
+            assert (try c.ping()).is_err()
+        }
+        assert http.ClientStubCtrl.request_count() == 2u64
+        assert (try c.scrobble_played("track", .None)).is_err()
+        assert http.ClientStubCtrl.request_count() == 3u64
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+}
+
+test "partial reads, cancellation and connection loss release media handles" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        let c = stub_client()?
+        http.ClientStubCtrl.add_route(http.StubRoute {
+            method: .Some(.Get),
+            matcher: .Exact { path: "/rest/stream" },
+            reply: .BodyErr { prefix: std.bytes.of_str("audio"), kind: .Cancelled },
+        })
+        http.ClientStubCtrl.add_route(http.StubRoute {
+            method: .Some(.Get),
+            matcher: .Exact { path: "/rest/download" },
+            reply: .BodyErr { prefix: std.bytes.of_str("audio"), kind: .BodyRead { detail: "connection lost" } },
+        })
+        for i in 0..32u64 {
+            let stream = c.open_stream("song", StreamOptions {})?
+            defer stream.close()
+            let chunk = stream.read_chunk(2u64)?
+            assert chunk.data == std.bytes.of_str("au")
+            assert !chunk.done
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+        let stream = c.open_stream("song", StreamOptions {})?
+        assert (try stream.read_all(128u64)) is .Err { error: .Cancelled { .. } }
+        let download = c.open_download("song", .None)?
+        assert (try download.read_all(128u64)) is .Err { error: .Transport { .. } }
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+}
+
+test "parallel artwork downloads release both responses" {
+    provide { std.tasks.PoolTasks, http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/getCoverArt", 200u16, "artwork")
+        let c = stub_client()?
+        scope {
+            let a = fork { c.fetch_cover_art("album-a", .Some(128u64))? }
+            let b = fork { c.fetch_cover_art("album-b", .Some(256u64))? }
+            let first = a.join()
+            let second = b.join()
+            assert first?.data == std.bytes.of_str("artwork")
+            assert second?.data == std.bytes.of_str("artwork")
+        }
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2u64
+        assert requests[0].url != requests[1].url
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+}

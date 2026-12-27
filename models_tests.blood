@@ -176,3 +176,12 @@ test "extension discovery accepts numeric strings without accepting invalid vers
     assert caps.supports_index_based_queue()
     assert !caps.supports("transcodeOffset", 2u64)
 }
+
+test "response extraction preserves the last duplicate and rejects missing or invalid envelopes" {
+    let raw = parse_subsonic_envelope(r#"{"subsonic-response":null,"subsonic-response":{"status":"ok","version":"1.16.1"},"extra":42}"#, "ping")?
+    assert raw.server.version == "1.16.1"
+    let invalid: Vec<str> = ["[]", "{}", r#"{"extra":true}"#, r#"{"subsonic-response":{"status":"ok"},"subsonic-response":null}"#]
+    for i in 0..invalid.len() {
+        assert (try parse_subsonic_envelope(invalid[i], "ping")) is .Err { error: .Decode { .. } }
+    }
+}

@@ -1,0 +1,46 @@
+/// CPU-only search3 benchmarks. Build each fixture once per batch, outside the decode loop.
+namespace subsonic
+
+priv fn search_fixture(count: u64) -> str {
+    let json = r#"{"subsonic-response":{"status":"ok","version":"1.16.1","searchResult3":{"song":["#
+    for i in 0..count {
+        if i > 0u64 { json.push(",") }
+        json.push(r#"{"id":"fixture-song-"#)
+        std.text.push_u64(mut json, i)
+        json.push(r#"","title":"A long synthetic track title","artist":"Example","album":"Fixture","duration":201,"bitRate":320,"contentType":"audio/mpeg","artistId":"ar1","albumId":"al1","artists":[{"id":"ar1","name":"Example"}]}"#)
+    }
+    json.push("]}}}")
+    json
+}
+
+priv fn run_search_decode(mut b: std.perf.Bencher, count: u64) -> u64 {
+    let json = search_fixture(count)
+    let sum: u64 = 0u64
+    while b.step() {
+        let raw = try { parse_subsonic_envelope(json, "search3")? } catch {
+            _ => {
+                assert false
+                return 0u64
+            },
+        }
+        let result = match raw.body.get_view("searchResult3") {
+            .Some(v) => decode_search_result3(v),
+            .None => SearchResult3 {},
+        }
+        assert result.songs.len() == count
+        sum += result.songs.len()
+    }
+    sum
+}
+
+pub fn bench_search3_100(mut b: std.perf.Bencher) -> u64 {
+    run_search_decode(mut b, 100u64)
+}
+
+pub fn bench_search3_1000(mut b: std.perf.Bencher) -> u64 {
+    run_search_decode(mut b, 1000u64)
+}
+
+pub fn bench_search3_10000(mut b: std.perf.Bencher) -> u64 {
+    run_search_decode(mut b, 10000u64)
+}

@@ -114,84 +114,49 @@ priv fn generate_salt() -> str needs { std.sys.Random } fails { Error } {
     std.enc.hex_str(raw.view_of())
 }
 
-/// Encodes `password` in Subsonic's legacy `enc:<hex>` format.
-priv fn encode_legacy_password(password: str, hex_encode: bool) -> str {
-    if !hex_encode { return password.clone() }
-    let out: str = "enc:"
-    out.push(std.enc.hex_str(password))
-    out
+/// Only token authentication needs entropy. Explicit-salt URL construction stays pure.
+priv fn request_salt(auth: Auth) -> str needs { std.sys.Random } fails { Error } {
+    if auth is .Token { .. } { generate_salt()? } else { "" }
 }
 
-/// Appends authentication parameters for `auth` into `out` using a fresh random salt when needed.
-priv fn append_auth_params(auth: Auth, mut out: Vec<Param>) needs { std.sys.Random } fails { Error } {
+/// Append directly to the query or form without cloning credentials into a Param.
+priv fn append_encoded_param(mut out: str, method: RequestMethod, key: str, value: str) {
+    if !out.is_empty() { out.push("&") }
+    match method {
+        .Get => {
+            std.url.encode_component(mut out, key)
+            out.push("=")
+            std.url.encode_component(mut out, value)
+        },
+        .PostForm => {
+            std.url.encode_form(mut out, key)
+            out.push("=")
+            std.url.encode_form(mut out, value)
+        },
+    }
+}
+
+priv fn encode_auth(auth: Auth, salt: str, method: RequestMethod, mut out: str) {
     match auth {
         .Token { username, password } => {
-            let salt: str = generate_salt()?
-            let token: str = compute_token(password.expose(), salt)
-            out.push(Param.new("u", username))
-            out.push(Param.new("t", token))
-            out.push(Param.new("s", salt))
+            let token = compute_token(password.expose(), salt)
+            append_encoded_param(mut out, method, "u", username)
+            append_encoded_param(mut out, method, "t", token)
+            append_encoded_param(mut out, method, "s", salt)
         },
-        .ApiKey { key } => {
-            let exposed: str = key.expose().to_owned()
-            defer std.text.zeroize(mut exposed)
-            out.push(Param.new("apiKey", exposed))
-        },
+        .ApiKey { key } => append_encoded_param(mut out, method, "apiKey", key.expose()),
         .LegacyPassword { username, password, hex_encode } => {
-            let exposed: str = password.expose().to_owned()
-            defer std.text.zeroize(mut exposed)
-            out.push(Param.new("u", username))
-            out.push(Param.new("p", encode_legacy_password(exposed, hex_encode)))
+            append_encoded_param(mut out, method, "u", username)
+            if hex_encode {
+                let encoded: str = "enc:"
+                defer std.text.zeroize(mut encoded)
+                let plain: view str = password.expose()
+                encoded.push(std.enc.hex_str(plain))
+                append_encoded_param(mut out, method, "p", encoded)
+            } else {
+                append_encoded_param(mut out, method, "p", password.expose())
+            }
         },
         .Anonymous => (),
     }
-}
-
-/// Appends authentication parameters using an explicit `salt` (for deterministic URL construction
-/// in tests or callers managing their own salts).
-priv fn append_auth_params_with_salt(auth: Auth, salt: str, mut out: Vec<Param>) {
-    match auth {
-        .Token { username, password } => {
-            let token: str = compute_token(password.expose(), salt)
-            out.push(Param.new("u", username))
-            out.push(Param.new("t", token))
-            out.push(Param.new("s", salt))
-        },
-        .ApiKey { key } => {
-            let exposed: str = key.expose().to_owned()
-            defer std.text.zeroize(mut exposed)
-            out.push(Param.new("apiKey", exposed))
-        },
-        .LegacyPassword { username, password, hex_encode } => {
-            let exposed: str = password.expose().to_owned()
-            defer std.text.zeroize(mut exposed)
-            out.push(Param.new("u", username))
-            out.push(Param.new("p", encode_legacy_password(exposed, hex_encode)))
-        },
-        .Anonymous => (),
-    }
-}
-
-/// Percent-encodes `params` into a query string (`k1=v1&k2=v2`) without a leading `?`.
-priv fn encode_query_params(params: [Param]) -> str {
-    let out: str = ""
-    for i in 0..params.len() {
-        if i > 0u64 { out.push("&") }
-        std.url.encode_component(mut out, params[i].key)
-        out.push("=")
-        std.url.encode_component(mut out, params[i].value)
-    }
-    out
-}
-
-/// Form-encodes `params` for `application/x-www-form-urlencoded` POST bodies.
-priv fn encode_form_params(params: [Param]) -> str {
-    let out: str = ""
-    for i in 0..params.len() {
-        if i > 0u64 { out.push("&") }
-        std.url.encode_form(mut out, params[i].key)
-        out.push("=")
-        std.url.encode_form(mut out, params[i].value)
-    }
-    out
 }

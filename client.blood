@@ -1,4 +1,4 @@
-/// Core OpenSubsonic / Subsonic HTTP client, configuration, raw execution, and media streaming.
+/// Core OpenSubsonic / Subsonic HTTP client, configuration, and raw execution.
 namespace subsonic
 
 /// HTTP transport method used for Subsonic JSON API calls.
@@ -165,26 +165,14 @@ pub fn Client.api_version(c: Client) -> str {
 /// Returns `c` with `request_method` updated (for example switching to `.PostForm` after
 /// [[Client.discover]] confirms the server supports `formPost`).
 pub fn Client.with_request_method(move c: Client, request_method: RequestMethod) -> Client {
-    let Client {
-        rest_base, auth, client_name, api_version,
-        request_method: _, use_view_suffix, timeout, max_response_bytes, user_agent,
-    } = move c
-    Client {
-        rest_base, auth, client_name, api_version,
-        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
-    }
+    c.request_method = request_method
+    c
 }
 
 /// Returns `c` with per-phase HTTP `timeout` updated.
 pub fn Client.with_timeout(move c: Client, timeout: http.ClientTimeout) -> Client {
-    let Client {
-        rest_base, auth, client_name, api_version,
-        request_method, use_view_suffix, timeout: _, max_response_bytes, user_agent,
-    } = move c
-    Client {
-        rest_base, auth, client_name, api_version,
-        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
-    }
+    c.timeout = timeout
+    c
 }
 
 /// Returns `c` with `max_response_bytes` updated (must be greater than zero).
@@ -192,26 +180,14 @@ pub fn Client.with_max_response_bytes(move c: Client, max_response_bytes: u64) -
     if max_response_bytes == 0u64 {
         fail Error.InvalidConfig { detail: "max_response_bytes must be greater than zero" }
     }
-    let Client {
-        rest_base, auth, client_name, api_version,
-        request_method, use_view_suffix, timeout, max_response_bytes: _, user_agent,
-    } = move c
-    Client {
-        rest_base, auth, client_name, api_version,
-        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
-    }
+    c.max_response_bytes = max_response_bytes
+    c
 }
 
 /// Returns `c` with `use_view_suffix` updated.
 pub fn Client.with_use_view_suffix(move c: Client, use_view_suffix: bool) -> Client {
-    let Client {
-        rest_base, auth, client_name, api_version,
-        request_method, use_view_suffix: _, timeout, max_response_bytes, user_agent,
-    } = move c
-    Client {
-        rest_base, auth, client_name, api_version,
-        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
-    }
+    c.use_view_suffix = use_view_suffix
+    c
 }
 
 /// Builds the endpoint path without query string (e.g. `https://host/rest/ping`).
@@ -226,23 +202,25 @@ priv fn Client.endpoint_url(c: Client, endpoint: str) -> str {
     out
 }
 
-/// Builds standard + authentication + endpoint parameters.
-priv fn Client.assemble_params(
+/// Encode standard and endpoint parameters once, preserving order and repeated keys.
+priv fn Client.encode_params(
     c: Client,
     params: [Param],
-    include_json_format: bool,
-) -> Vec<Param> needs { std.sys.Random } fails { Error } {
-    let all: Vec<Param> = []
-    append_auth_params(c.auth, mut all)?
-    all.push(Param.new("v", c.api_version))
-    all.push(Param.new("c", c.client_name))
-    if include_json_format {
-        all.push(Param.new("f", "json"))
+    json_format: bool,
+    salt: str,
+    method: RequestMethod,
+) -> str {
+    let out: str = ""
+    encode_auth(c.auth, salt, method, mut out)
+    append_encoded_param(mut out, method, "v", c.api_version)
+    append_encoded_param(mut out, method, "c", c.client_name)
+    if json_format {
+        append_encoded_param(mut out, method, "f", "json")
     }
     for i in 0..params.len() {
-        all.push(Param.new(params[i].key, params[i].value))
+        append_encoded_param(mut out, method, params[i].key, params[i].value)
     }
-    all
+    out
 }
 
 /// Builds a signed URL, optionally requesting JSON envelopes with `f=json`.
@@ -252,14 +230,7 @@ pub fn Client.build_url(
     params: [Param],
     json_format: bool,
 ) -> str needs { std.sys.Random } fails { Error } {
-    let all: Vec<Param> = c.assemble_params(params, json_format)?
-    let url: str = c.endpoint_url(endpoint)
-    let qs: str = encode_query_params(all.view_of())
-    if !qs.is_empty() {
-        url.push("?")
-        url.push(qs)
-    }
-    url
+    c.build_url_with_salt(endpoint, params, json_format, request_salt(c.auth)?)
 }
 
 /// Builds a signed URL using a caller-supplied salt (for deterministic tests or custom salt
@@ -271,27 +242,14 @@ pub fn Client.build_url_with_salt(
     json_format: bool,
     salt: str,
 ) -> str {
-    let all: Vec<Param> = []
-    append_auth_params_with_salt(c.auth, salt, mut all)
-    all.push(Param.new("v", c.api_version))
-    all.push(Param.new("c", c.client_name))
-    if json_format {
-        all.push(Param.new("f", "json"))
-    }
-    for i in 0..params.len() {
-        all.push(Param.new(params[i].key, params[i].value))
-    }
-    let url: str = c.endpoint_url(endpoint)
-    let qs: str = encode_query_params(all.view_of())
-    if !qs.is_empty() {
-        url.push("?")
-        url.push(qs)
-    }
+    let url = c.endpoint_url(endpoint)
+    url.push("?")
+    url.push(c.encode_params(params, json_format, salt, .Get))
     url
 }
 
 /// Applies common client headers (`Accept`, `User-Agent`), timeouts, and body limits.
-priv fn Client.configure_request(
+priv fn configure_request(
     c: Client,
     move req: http.ClientRequest,
     accept: str,
@@ -340,20 +298,11 @@ pub fn Client.call_raw(
     if endpoint.is_empty() || endpoint.contains("?") || endpoint.contains("#") {
         fail Error.InvalidConfig { detail: "pass endpoint parameters separately" }
     }
-    let all: Vec<Param> = c.assemble_params(params, true)?
     let req: http.ClientRequest = match c.request_method {
-        .Get => {
-            let url: str = c.endpoint_url(endpoint)
-            let qs: str = encode_query_params(all.view_of())
-            if !qs.is_empty() {
-                url.push("?")
-                url.push(qs)
-            }
-            http.ClientRequest.get(url)
-        },
+        .Get => http.ClientRequest.get(c.build_url(endpoint, params, true)?),
         .PostForm => {
-            let url: str = c.endpoint_url(endpoint)
-            let form_body: str = encode_form_params(all.view_of())
+            let url = c.endpoint_url(endpoint)
+            let form_body = c.encode_params(params, true, request_salt(c.auth)?, .PostForm)
             let base_req: http.ClientRequest = http.ClientRequest.post(url)
                 .with_text_body(form_body)
             try {
@@ -363,7 +312,8 @@ pub fn Client.call_raw(
             }
         },
     }
-    let configured: http.ClientRequest = c.configure_request(
+    let configured: http.ClientRequest = configure_request(
+        c,
         move req,
         "application/json",
         c.timeout,
@@ -376,223 +326,4 @@ pub fn Client.call_raw(
         err => fail map_http_error(err, endpoint),
     }
     parse_subsonic_envelope(resp.bytes(), endpoint)?
-}
-
-/// Buffered binary media payload (e.g. cover art or downloaded track).
-@derive(std.Eq)
-pub struct MediaBytes {
-    pub data: Vec<u8>,
-    pub content_type: Option<str> = .None,
-    pub content_length: Option<u64> = .None,
-}
-
-/// Linear streaming handle for an open media response (e.g. `/rest/stream`).
-///
-/// Must be consumed by calling [[MediaStream.close]] (typically with `defer`).
-pub linear struct MediaStream {
-    pub status: u16,
-    pub content_type: Option<str>,
-    pub content_length: Option<u64>,
-    pub content_range: Option<str>,
-    priv endpoint: str,
-    priv redacted_url: str,
-    priv body: http.BodyHandle,
-}
-
-/// Reads up to `max_bytes` from the stream. Returns an empty `data` with `done: true` at EOF.
-pub fn MediaStream.read_chunk(
-    mut s: MediaStream,
-    max_bytes: u64,
-) -> http.ClientBodyChunk needs { http.Client } fails { Error } {
-    try {
-        http.Client.read_body(mut s.body, max_bytes)?
-    } catch {
-        err => fail map_http_error(err, s.endpoint),
-    }
-}
-
-/// Closes the underlying HTTP response body stream and releases its connection/slot.
-pub fn MediaStream.close(move s: MediaStream) needs { http.Client } {
-    let MediaStream { body, .. } = move s
-    http.Client.close_body_quiet(move body)
-}
-
-/// Drains the remainder of `s` into a `Vec<u8>` up to `max_bytes`, always closing `s`.
-/// Fails with `Error.Transport` if the stream yields more than `max_bytes`.
-pub fn MediaStream.read_all(
-    move s: MediaStream,
-    max_bytes: u64,
-) -> Vec<u8> needs { http.Client } fails { Error } {
-    let endpoint: str = s.endpoint.clone()
-    let safe_url: str = s.redacted_url.clone()
-    defer s.close()
-    let out: Vec<u8> = []
-    loop {
-        let chunk: http.ClientBodyChunk = s.read_chunk(16_384u64)?
-        if out.len() + chunk.data.len() > max_bytes {
-            fail Error.Transport {
-                detail: "stream exceeded max_bytes limit ($max_bytes bytes)",
-                endpoint,
-                url: safe_url,
-                retryable: false,
-            }
-        }
-        for i in 0..chunk.data.len() {
-            out.push(chunk.data[i])
-        }
-        if chunk.done { break }
-    }
-    out
-}
-
-/// Fetches a binary endpoint (e.g. `getCoverArt`, `download`) into memory.
-///
-/// If the server responds with `application/json` (which Subsonic servers do when returning an
-/// API error such as `DataNotFound` with HTTP 200), the JSON error envelope is parsed and
-/// returned as `Error.Api`.
-priv fn fetch_binary(
-    c: Client,
-    endpoint: str,
-    params: [Param],
-    max_bytes: u64,
-) -> MediaBytes needs { http.Client, std.sys.Random } fails { Error } {
-    let url: str = c.build_url(endpoint, params, true)?
-    let req: http.ClientRequest = c.configure_request(
-        http.ClientRequest.get(url),
-        "*/*",
-        c.timeout,
-        max_bytes,
-        endpoint,
-    )?
-    let resp: http.ClientResponse = try {
-        http.Client.execute(req)?.filter_status_ok()?
-    } catch {
-        err => fail map_http_error(err, endpoint),
-    }
-    let ct: Option<str> = resp.header("content-type")
-    let kind = media_response_kind(ct)
-    if kind is .Document {
-        fail Error.Decode { detail: "expected media, received XML or HTML", endpoint: endpoint.clone() }
-    }
-    if kind is .Json {
-        let _ = parse_subsonic_envelope(resp.bytes(), endpoint)?
-        fail Error.Decode { detail: "expected binary response, got JSON envelope", endpoint: endpoint.clone() }
-    }
-    let cl: Option<u64> = parse_content_length(resp.header("content-length"))
-    MediaBytes {
-        data: resp.body,
-        content_type: ct,
-        content_length: cl,
-    }
-}
-
-/// Opens a streaming binary endpoint (e.g. `stream`) without buffering the full body.
-priv fn open_binary_stream(
-    c: Client,
-    endpoint: str,
-    params: [Param],
-    timeout: http.ClientTimeout,
-    range_header: Option<str>,
-) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
-    let url: str = c.build_url(endpoint, params, true)?
-    let req: http.ClientRequest = c.configure_request(
-        http.ClientRequest.get(url),
-        "*/*",
-        timeout,
-        c.max_response_bytes,
-        endpoint,
-    )?
-    if range_header is .Some(range_val) {
-        req = try {
-            req.with_header("Range", range_val)?
-        } catch {
-            err => fail Error.InvalidConfig { detail: "invalid Range header: ${std.text.show(err)}" },
-        }
-    }
-    let opened: http.OpenedResponse = try {
-        http.Client.open(req)?
-    } catch {
-        err => fail map_http_error(err, endpoint),
-    }
-    let (status, headers, body): (u16, http.ClientHeaders, http.BodyHandle) =
-        http.OpenedResponse.into_parts(move opened)
-    if status < 200u16 || status >= 300u16 {
-        http.Client.close_body_quiet(move body)
-        fail Error.HttpStatus { status, endpoint: endpoint.clone(), url: redact_url(url) }
-    }
-    let ct: Option<str> = headers.get("content-type")
-    let kind = media_response_kind(ct)
-    if kind is .Document {
-        http.Client.close_body_quiet(move body)
-        fail Error.Decode { detail: "expected media, received XML or HTML", endpoint: endpoint.clone() }
-    }
-    if kind is .Json {
-        // Subsonic servers often return HTTP 200 with a JSON error envelope on stream failure.
-        let err_bytes: Vec<u8> = read_small_error_body(move body, endpoint)?
-        let _ = parse_subsonic_envelope(err_bytes.view_of(), endpoint)?
-        fail Error.Decode { detail: "expected binary stream, got JSON envelope", endpoint: endpoint.clone() }
-    }
-    let cl: Option<u64> = parse_content_length(headers.get("content-length"))
-    let cr: Option<str> = headers.get("content-range")
-    MediaStream {
-        status,
-        content_type: ct,
-        content_length: cl,
-        content_range: cr,
-        endpoint: endpoint.clone(),
-        redacted_url: redact_url(url),
-        body,
-    }
-}
-
-priv fn read_small_error_body(
-    move body: http.BodyHandle,
-    endpoint: str,
-) -> Vec<u8> needs { http.Client } fails { Error } {
-    defer http.Client.close_body_quiet(move body)
-    let out: Vec<u8> = []
-    let limit: u64 = 65_536u64
-    loop {
-        let chunk: http.ClientBodyChunk = try {
-            http.Client.read_body(mut body, 16_384u64)?
-        } catch {
-            err => fail map_http_error(err, endpoint),
-        }
-        for i in 0..chunk.data.len() {
-            if out.len() >= limit { break }
-            out.push(chunk.data[i])
-        }
-        if chunk.done || out.len() >= limit { break }
-    }
-    out
-}
-
-@derive(Copy)
-priv enum MediaResponseKind {
-    Binary,
-    Json,
-    Document,
-}
-
-priv fn media_response_kind(ct: Option<str>) -> MediaResponseKind {
-    let value = ct ?? ""
-    let end = value.find(";") catch { NotFound { .. } => value.len() }
-    let mime = std.text.ascii_lower_str(value[0..end].trim())
-    if mime == "application/json" || mime == "text/json" || mime.ends_with("+json") {
-        .Json
-    } else if mime == "application/xml" || mime == "text/xml" || mime == "text/html" || mime == "application/xhtml+xml" {
-        .Document
-    } else {
-        .Binary
-    }
-}
-
-priv fn parse_content_length(raw: Option<str>) -> Option<u64> {
-    match raw {
-        .Some(v) => try { .Some(std.num.parse_u64(v.trim())?) } catch {
-            std.Malformed { .. } => .None,
-            std.Overflow { .. } => .None,
-        },
-        .None => .None,
-    }
 }

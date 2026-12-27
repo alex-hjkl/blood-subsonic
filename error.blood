@@ -175,6 +175,7 @@ pub fn Error.is_cancelled(err: Error) -> bool {
 }
 
 /// Whether retrying the operation may succeed (transient transport, timeout, or 408/429/5xx).
+/// A transient failure does not guarantee safe replay of a write such as scrobble.
 pub fn Error.is_retryable(err: Error) -> bool {
     match err {
         .Timeout { .. } => true,

@@ -7,7 +7,8 @@ test "Navidrome fixture playback and queue roundtrip" {
         http.DnsLookup,
         http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }),
     } {
-        let c = Client.connect("http://127.0.0.1:PORT_NUMBER", "fixture", "fixture-local")?
+        let base = "http://127.0.0.1:PORT_NUMBER"
+        let c = Client.connect(base, "fixture", "fixture-local")?
         let caps = c.discover()?
         assert caps.server.server_type == .Some("navidrome")
         assert caps.supports_form_post()
@@ -45,7 +46,8 @@ test "Navidrome fixture playback and queue roundtrip" {
         post.save_play_queue_by_index(SavePlayQueueByIndexOptions {
             song_ids: [id.clone(), id.clone()], current_index: .Some(1u64), position_ms: .Some(1234u64),
         })?
-        let queue = post.get_play_queue_by_index()?
+        let fresh = Client.connect(base, "fixture", "fixture-local")?
+        let queue = fresh.get_play_queue_by_index()?
         assert queue is .Some(q) && q.current_index == .Some(1u64) && q.position_ms == .Some(1234u64) && q.entries.len() == 2u64
     }
 }

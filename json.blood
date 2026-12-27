@@ -3,6 +3,22 @@
 /// objects returned where an array is expected).
 namespace subsonic
 
+/// Take the last matching member, as Value.get_view does, without cloning the JSON tree.
+/// The root comes directly from the parser, so keys and values have matching lengths.
+priv fn take_response_body(move root: std.json.Value) -> Option<std.json.Value> {
+    match move root {
+        .Object { keys, values } => {
+            while keys.len() > 0u64 {
+                let key = keys.pop()
+                let value = values.pop()
+                if key == "subsonic-response" { return .Some(move value) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
 /// Parses the Subsonic JSON envelope (`{"subsonic-response": {...}}`), checks `status`,
 /// and maps `status: "failed"` into `Error.Api`.
 priv fn parse_subsonic_envelope(bytes: [u8], endpoint: str) -> RawResponse fails { Error } {
@@ -15,17 +31,17 @@ priv fn parse_subsonic_envelope(bytes: [u8], endpoint: str) -> RawResponse fails
                 endpoint: endpoint.clone(),
             },
     }
-    let body_view: view std.json.Value = match root.get_view("subsonic-response") {
+    let body = match take_response_body(move root) {
         .Some(v) => v,
         .None => fail Error.Decode { detail: "missing 'subsonic-response' root object", endpoint: endpoint.clone() },
     }
-    if !body_view.is_object() {
+    if !body.is_object() {
         fail Error.Decode { detail: "'subsonic-response' must be a JSON object", endpoint: endpoint.clone() }
     }
-    let status: str = json_str(body_view, "status") ?? ""
-    let version: str = json_str(body_view, "version") ?? ""
+    let status: str = json_str(body, "status") ?? ""
+    let version: str = json_str(body, "version") ?? ""
     if status == "failed" {
-        match body_view.get_view("error") {
+        match body.get_view("error") {
             .Some(err_obj) => {
                 let raw_code: i64 = json_i64(err_obj, "code") ?? 0
                 let code = ApiErrorCode.from_i64(raw_code)
@@ -51,13 +67,13 @@ priv fn parse_subsonic_envelope(bytes: [u8], endpoint: str) -> RawResponse fails
     let server: ServerInfo = ServerInfo {
         status,
         version,
-        server_type: json_str(body_view, "type"),
-        server_version: json_str(body_view, "serverVersion"),
-        open_subsonic: json_bool(body_view, "openSubsonic") ?? false,
+        server_type: json_str(body, "type"),
+        server_version: json_str(body, "serverVersion"),
+        open_subsonic: json_bool(body, "openSubsonic") ?? false,
     }
     RawResponse {
         server,
-        body: body_view.to_owned(),
+        body,
     }
 }
 
