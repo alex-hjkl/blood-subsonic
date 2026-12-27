@@ -7,7 +7,7 @@ pub enum RequestMethod {
     /// Standard HTTP GET with parameters in the query string (universally supported).
     Get,
     /// OpenSubsonic `formPost` extension: HTTP POST with `application/x-www-form-urlencoded` body.
-    /// Keeps credentials out of URLs and avoids URL length limits on large playlist updates.
+    /// Moves JSON request parameters into the body. Media requests still use GET.
     PostForm,
 }
 

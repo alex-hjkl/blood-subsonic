@@ -116,13 +116,13 @@ impl std.Show for ApiErrorCode {
 
 /// Errors returned by `subsonic` operations.
 ///
-/// Every URL stored in an error variant has sensitive authentication query parameters
-/// (`p`, `t`, `s`, `apiKey`) redacted so errors can be safely logged or displayed.
+/// The client redacts authentication parameters in error URLs. Other request data,
+/// including usernames and search terms, may remain visible.
 @derive(std.Eq)
 pub enum Error {
     /// Invalid client configuration or caller arguments (e.g. empty base URL or rating out of range).
     InvalidConfig { detail: str },
-    /// The server returned a `status: "failed"` Subsonic JSON envelope.
+    /// The API reported failure. The client generates the message locally from the code.
     Api { code: ApiErrorCode, message: str, endpoint: str },
     /// The server returned a non-2xx HTTP status code.
     HttpStatus { status: u16, endpoint: str, url: str },
@@ -132,7 +132,7 @@ pub enum Error {
     Cancelled { endpoint: str },
     /// A transport, DNS, TLS, redirect, or body-read failure occurred.
     Transport { detail: str, endpoint: str, url: str, retryable: bool },
-    /// The response body could not be parsed as valid Subsonic JSON or was missing required fields.
+    /// Invalid JSON, missing required data or an unexpected document in a media response.
     Decode { detail: str, endpoint: str },
     /// Cryptographic random salt generation failed.
     RandomFailed { detail: str },
@@ -258,7 +258,7 @@ priv fn is_sensitive_param_key(key: view str) -> bool {
 }
 
 /// Returns a copy of `url` with sensitive Subsonic query parameters (`p`, `t`, `s`, `apiKey`)
-/// replaced by `REDACTED`, preserving all other components for safe logging and diagnostics.
+/// replaced by `REDACTED`. URLs containing userinfo are hidden entirely.
 pub fn redact_url(url: str) -> str {
     // Config.Show can run before validation. Fail closed on ambiguous authorities.
     if url.contains("@") {

@@ -1,6 +1,6 @@
 Package {
     name: "browse_cli"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "browse_cli.main"
     deps: [
         Dep { name: "subsonic", source: .Path { path: "../.." }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

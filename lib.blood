@@ -1,11 +1,5 @@
-/// Pure-Blood client library for the OpenSubsonic and Subsonic REST APIs.
-///
-/// Designed for music players, CLI tools, and automation in Blood, with first-class
-/// compatibility for Navidrome, Gonic, Airsonic, and other OpenSubsonic-compliant servers.
-///
-/// All network I/O flows through Blood's `http.Client` service and cryptographic salt generation
-/// flows through `std.sys.Random`, making every workflow deterministic and testable without
-/// external servers.
+/// OpenSubsonic and Subsonic REST client. Supply http.Client for network access
+/// and std.sys.Random for token salts. Integration tests target Navidrome.
 namespace subsonic
 
 /// Default Subsonic REST protocol version sent in the `v` query parameter.

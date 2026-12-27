@@ -23,8 +23,7 @@ pub fn Param.new(key: str, value: str) -> Param {
 
 /// Authentication strategy for OpenSubsonic / Subsonic requests.
 ///
-/// Secrets are stored inside [[std.Redacted]] so formatting or logging an `Auth`, `Config`, or
-/// `Client` never reveals passwords or API keys.
+/// Passwords and API keys in Auth use [[std.Redacted]]. Signed URLs still carry credentials.
 pub enum Auth {
     /// Recommended Subsonic 1.13+ salted MD5 token authentication (`u`, `t`, `s`).
     /// Generates a fresh cryptographically random 12-byte (24-hex-char) salt per request.

@@ -1,6 +1,6 @@
 namespace subsonic
 
-test "Navidrome fixture playback and queue roundtrip" {
+test "Navidrome fixture media transfer and queue roundtrip" {
     provide {
         std.sys.Host,
         std.tasks.PoolTasks,

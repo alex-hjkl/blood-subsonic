@@ -58,7 +58,7 @@ def verify(tmp, server, port):
     (tmp / "navidrome_tests.blood").write_text(test.replace("PORT_NUMBER", str(port)))
     tool_env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "BLOOD_HOME", "SDKROOT")
                 if key in os.environ}
-    subprocess.run(["blood", "test", "subsonic.Navidrome fixture playback and queue roundtrip"], cwd=tmp, check=True,
+    subprocess.run(["blood", "test", "subsonic.Navidrome fixture media transfer and queue roundtrip"], cwd=tmp, check=True,
                    env={**tool_env, "BLOOD_NO_VERDICT_CACHE": "1"}, timeout=180)
 
 

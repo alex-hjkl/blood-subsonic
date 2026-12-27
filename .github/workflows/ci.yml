@@ -44,7 +44,10 @@ jobs:
       - name: Build CLI example
         run: blood build --dev browse_cli.main -o /tmp/browse-cli
 
-      - name: Verify playback against Navidrome 0.66.0
+      - name: Compile README examples
+        run: python3 tests/readme.py
+
+      - name: Verify media transfer and queues against Navidrome 0.66.0
         if: runner.os == 'Linux'
         run: |
           curl -fsSL https://github.com/navidrome/navidrome/releases/download/v0.66.0/navidrome_0.66.0_linux_amd64.tar.gz -o "$RUNNER_TEMP/navidrome.tar.gz"

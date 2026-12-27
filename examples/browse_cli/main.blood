@@ -1,16 +1,6 @@
-/// Example CLI demonstrating how to connect to a Navidrome / OpenSubsonic server,
-/// inspect server capabilities, browse newest albums, search, and build redacted/signed URLs.
-///
-/// Usage:
-///   SUBSONIC_URL=https://music.example.com \
-///   SUBSONIC_USER=alice \
-///   SUBSONIC_PASS=secret \
-///   blood run
-///
-/// Or with an OpenSubsonic API key:
-///   SUBSONIC_URL=https://music.example.com \
-///   SUBSONIC_API_KEY=your-key \
-///   blood run
+/// Discover server capabilities, enable formPost when available and list the five newest albums.
+/// Run `blood run browse_cli.main` with SUBSONIC_URL and either SUBSONIC_API_KEY
+/// or both SUBSONIC_USER and SUBSONIC_PASS.
 namespace browse_cli
 
 priv fn build_client_from_env() -> subsonic.Client needs { std.sys.Env } fails { subsonic.Error } {

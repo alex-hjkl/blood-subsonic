@@ -165,7 +165,7 @@ priv fn json_f64(obj: std.json.Value, key: str) -> Option<f64> {
     }
 }
 
-/// Extracts an optional `u8` field clamped to valid `0..=255`.
+/// Returns .None for missing, invalid or out-of-range values.
 priv fn json_u8(obj: std.json.Value, key: str) -> Option<u8> {
     match json_u64(obj, key) {
         .Some(n) => if n <= 255u64 { .Some(n.to_u8()) } else { .None },
