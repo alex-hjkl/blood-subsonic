@@ -238,3 +238,19 @@ priv fn push_param_opt_bool(mut params: Vec<Param>, key: str, value: Option<bool
         .None => (),
     }
 }
+
+/// Extracts a required object field `key` from `raw.body`, or fails with `Error.Decode`.
+priv fn require_object(
+    raw: RawResponse,
+    key: str,
+    endpoint: str,
+) -> view std.json.Value from { raw } fails { Error } {
+    match raw.body.get_view(key) {
+        .Some(v) => if v.is_object() {
+            v
+        } else {
+            fail Error.Decode { detail: "field '$key' must be a JSON object", endpoint: endpoint.clone() }
+        },
+        .None => fail Error.Decode { detail: "missing '$key' object", endpoint: endpoint.clone() },
+    }
+}

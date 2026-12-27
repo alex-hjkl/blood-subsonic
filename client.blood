@@ -159,6 +159,58 @@ pub fn Client.api_version(c: Client) -> str {
     c.api_version.clone()
 }
 
+/// Returns `c` with `request_method` updated (for example switching to `.PostForm` after
+/// [[Client.discover]] confirms the server supports `formPost`).
+pub fn Client.with_request_method(move c: Client, request_method: RequestMethod) -> Client {
+    let Client {
+        rest_base, auth, client_name, api_version,
+        request_method: _, use_view_suffix, timeout, max_response_bytes, user_agent,
+    } = move c
+    Client {
+        rest_base, auth, client_name, api_version,
+        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
+    }
+}
+
+/// Returns `c` with per-phase HTTP `timeout` updated.
+pub fn Client.with_timeout(move c: Client, timeout: http.ClientTimeout) -> Client {
+    let Client {
+        rest_base, auth, client_name, api_version,
+        request_method, use_view_suffix, timeout: _, max_response_bytes, user_agent,
+    } = move c
+    Client {
+        rest_base, auth, client_name, api_version,
+        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
+    }
+}
+
+/// Returns `c` with `max_response_bytes` updated (must be greater than zero).
+pub fn Client.with_max_response_bytes(move c: Client, max_response_bytes: u64) -> Client fails { Error } {
+    if max_response_bytes == 0u64 {
+        fail Error.InvalidConfig { detail: "max_response_bytes must be greater than zero" }
+    }
+    let Client {
+        rest_base, auth, client_name, api_version,
+        request_method, use_view_suffix, timeout, max_response_bytes: _, user_agent,
+    } = move c
+    Client {
+        rest_base, auth, client_name, api_version,
+        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
+    }
+}
+
+/// Returns `c` with `use_view_suffix` updated.
+pub fn Client.with_use_view_suffix(move c: Client, use_view_suffix: bool) -> Client {
+    let Client {
+        rest_base, auth, client_name, api_version,
+        request_method, use_view_suffix: _, timeout, max_response_bytes, user_agent,
+    } = move c
+    Client {
+        rest_base, auth, client_name, api_version,
+        request_method, use_view_suffix, timeout, max_response_bytes, user_agent,
+    }
+}
+
 /// Builds the endpoint path without query string (e.g. `https://host/rest/ping`).
 priv fn Client.endpoint_url(c: Client, endpoint: str) -> str {
     let ep: view str = if endpoint.starts_with("/") { endpoint[1..endpoint.len()] } else { endpoint }
@@ -357,6 +409,33 @@ pub fn MediaStream.read_chunk(
 pub fn MediaStream.close(move s: MediaStream) needs { http.Client } {
     let MediaStream { body, .. } = move s
     http.Client.close_body_quiet(move body)
+}
+
+/// Drains the remainder of `s` into a `Vec<u8>` up to `max_bytes`, always closing `s`.
+/// Fails with `Error.Transport` if the stream yields more than `max_bytes`.
+pub fn MediaStream.read_all(
+    move s: MediaStream,
+    max_bytes: u64,
+) -> Vec<u8> needs { http.Client } fails { Error } {
+    let endpoint: str = s.endpoint.clone()
+    defer s.close()
+    let out: Vec<u8> = []
+    loop {
+        let chunk: http.ClientBodyChunk = s.read_chunk(16_384u64)?
+        if out.len() + chunk.data.len() > max_bytes {
+            fail Error.Transport {
+                detail: "stream exceeded max_bytes limit ($max_bytes bytes)",
+                endpoint,
+                url: "",
+                retryable: false,
+            }
+        }
+        for i in 0..chunk.data.len() {
+            out.push(chunk.data[i])
+        }
+        if chunk.done { break }
+    }
+    out
 }
 
 /// Fetches a binary endpoint (e.g. `getCoverArt`, `download`) into memory.

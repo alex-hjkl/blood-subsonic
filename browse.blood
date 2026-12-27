@@ -56,10 +56,7 @@ pub fn Client.get_artists(
 pub fn Client.get_artist(c: Client, id: str) -> Artist needs { http.Client, std.sys.Random } fails { Error } {
     let params: Vec<Param> = [Param.new("id", id)]
     let raw: RawResponse = c.call_raw("getArtist", params.view_of())?
-    match raw.body.get_view("artist") {
-        .Some(v) => decode_artist(v),
-        .None => fail Error.Decode { detail: "missing 'artist' object", endpoint: "getArtist" },
-    }
+    decode_artist(require_object(raw, "artist", "getArtist")?)
 }
 
 /// Returns extended biography, images, and similar artists for an ID3 artist (`getArtistInfo2`).
@@ -82,10 +79,7 @@ pub fn Client.get_artist_info2(
 pub fn Client.get_album(c: Client, id: str) -> Album needs { http.Client, std.sys.Random } fails { Error } {
     let params: Vec<Param> = [Param.new("id", id)]
     let raw: RawResponse = c.call_raw("getAlbum", params.view_of())?
-    match raw.body.get_view("album") {
-        .Some(v) => decode_album(v),
-        .None => fail Error.Decode { detail: "missing 'album' object", endpoint: "getAlbum" },
-    }
+    decode_album(require_object(raw, "album", "getAlbum")?)
 }
 
 /// Returns album notes, MusicBrainz ID, and external cover links (`getAlbumInfo2`).
@@ -105,10 +99,7 @@ pub fn Client.get_album_info2(
 pub fn Client.get_song(c: Client, id: str) -> Song needs { http.Client, std.sys.Random } fails { Error } {
     let params: Vec<Param> = [Param.new("id", id)]
     let raw: RawResponse = c.call_raw("getSong", params.view_of())?
-    match raw.body.get_view("song") {
-        .Some(v) => decode_song(v),
-        .None => fail Error.Decode { detail: "missing 'song' object", endpoint: "getSong" },
-    }
+    decode_song(require_object(raw, "song", "getSong")?)
 }
 
 /// Returns top songs for the named artist (`getTopSongs`).
@@ -166,8 +157,5 @@ pub fn Client.get_music_directory(
 ) -> Directory needs { http.Client, std.sys.Random } fails { Error } {
     let params: Vec<Param> = [Param.new("id", id)]
     let raw: RawResponse = c.call_raw("getMusicDirectory", params.view_of())?
-    match raw.body.get_view("directory") {
-        .Some(v) => decode_directory(v),
-        .None => fail Error.Decode { detail: "missing 'directory' object", endpoint: "getMusicDirectory" },
-    }
+    decode_directory(require_object(raw, "directory", "getMusicDirectory")?)
 }

@@ -8,6 +8,16 @@ pub struct ByteRange {
     pub end: Option<u64> = .None,
 }
 
+/// Open-ended byte range starting at `start` (`bytes=<start>-`).
+pub fn ByteRange.from(start: u64) -> ByteRange {
+    ByteRange { start, end: .None }
+}
+
+/// Closed inclusive byte range (`bytes=<start>-<end>`).
+pub fn ByteRange.between(start: u64, end: u64) -> ByteRange {
+    ByteRange { start, end: .Some(end) }
+}
+
 /// Formats `r` as an HTTP `Range` header value, validating that `end >= start` when present.
 priv fn ByteRange.to_header_value(r: ByteRange) -> str fails { Error } {
     let out: str = "bytes="

@@ -118,6 +118,23 @@ pub fn Client.scrobble(
     let _ = c.call_raw("scrobble", params.view_of())?
 }
 
+/// Convenience wrapper for `scrobble` with `submission: false` ("now playing" notification).
+pub fn Client.report_now_playing(
+    c: Client,
+    id: str,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    c.scrobble(id, ScrobbleOptions { submission: false })?
+}
+
+/// Convenience wrapper for `scrobble` with `submission: true` (completed play).
+pub fn Client.scrobble_played(
+    c: Client,
+    id: str,
+    time_ms: Option<u64>,
+) needs { http.Client, std.sys.Random } fails { Error } {
+    c.scrobble(id, ScrobbleOptions { submission: true, time_ms })?
+}
+
 /// Returns the user's saved play queue, or `.None` if no play queue is stored (`getPlayQueue`).
 pub fn Client.get_play_queue(
     c: Client,

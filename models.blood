@@ -211,6 +211,26 @@ pub struct ArtistsIndex {
     pub indices: Vec<ArtistIndexBucket> = [],
 }
 
+/// Total number of artists across all alphabetical buckets in `idx`.
+pub fn ArtistsIndex.artist_count(idx: ArtistsIndex) -> u64 {
+    let total: u64 = 0u64
+    for i in 0..idx.indices.len() {
+        total += idx.indices[i].artists.len()
+    }
+    total
+}
+
+/// Flattens all alphabetical index buckets into a single `Vec<Artist>` in server order.
+pub fn ArtistsIndex.all_artists(idx: ArtistsIndex) -> Vec<Artist> {
+    let out: Vec<Artist> = Vec.with_capacity<Artist>(idx.artist_count())
+    for i in 0..idx.indices.len() {
+        for j in 0..idx.indices[i].artists.len() {
+            out.push(idx.indices[i].artists[j].clone())
+        }
+    }
+    out
+}
+
 /// Extended artist biography and external links from `getArtistInfo2`.
 @derive(std.Eq, std.Show)
 pub struct ArtistInfo2 {

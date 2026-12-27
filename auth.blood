@@ -126,6 +126,7 @@ priv fn append_auth_params(auth: Auth, mut out: Vec<Param>) needs { std.sys.Rand
         },
         .ApiKey { key } => {
             let exposed: str = key.expose().to_owned()
+            defer std.text.zeroize(mut exposed)
             out.push(Param.new("apiKey", exposed))
         },
         .LegacyPassword { username, password, hex_encode } => {
@@ -150,6 +151,7 @@ priv fn append_auth_params_with_salt(auth: Auth, salt: str, mut out: Vec<Param>)
         },
         .ApiKey { key } => {
             let exposed: str = key.expose().to_owned()
+            defer std.text.zeroize(mut exposed)
             out.push(Param.new("apiKey", exposed))
         },
         .LegacyPassword { username, password, hex_encode } => {

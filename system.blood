@@ -37,39 +37,69 @@ pub fn supports_extension(extensions: [OpenSubsonicExtension], name: str, min_ve
     false
 }
 
+/// Combined server metadata and OpenSubsonic extension capabilities returned by
+/// [[Client.discover]].
+@derive(std.Eq, std.Show)
+pub struct ServerCapabilities {
+    pub server: ServerInfo,
+    pub extensions: Vec<OpenSubsonicExtension> = [],
+}
+
+/// Whether the server advertises OpenSubsonic extension `name` at version `min_version` or higher.
+pub fn ServerCapabilities.supports(caps: ServerCapabilities, name: str, min_version: u64) -> bool {
+    supports_extension(caps.extensions.view_of(), name, min_version)
+}
+
+/// Whether the server advertises OpenSubsonic `formPost` v1+.
+pub fn ServerCapabilities.supports_form_post(caps: ServerCapabilities) -> bool {
+    caps.supports("formPost", 1u64)
+}
+
+/// Whether the server advertises OpenSubsonic `songLyrics` v1+.
+pub fn ServerCapabilities.supports_song_lyrics(caps: ServerCapabilities) -> bool {
+    caps.supports("songLyrics", 1u64)
+}
+
+/// Whether the server advertises OpenSubsonic `apiKeyAuthentication` v1+.
+pub fn ServerCapabilities.supports_api_key(caps: ServerCapabilities) -> bool {
+    caps.supports("apiKeyAuthentication", 1u64)
+}
+
+/// Connects with `ping` and, when the server reports `openSubsonic: true`, also queries
+/// `getOpenSubsonicExtensions`.
+pub fn Client.discover(
+    c: Client,
+) -> ServerCapabilities needs { http.Client, std.sys.Random } fails { Error } {
+    let server: ServerInfo = c.ping()?
+    let extensions: Vec<OpenSubsonicExtension> = if server.open_subsonic {
+        c.get_open_subsonic_extensions()?
+    } else {
+        []
+    }
+    ServerCapabilities { server, extensions }
+}
+
 /// Returns server license details (`getLicense`).
 pub fn Client.get_license(c: Client) -> License needs { http.Client, std.sys.Random } fails { Error } {
     let raw: RawResponse = c.call_raw("getLicense", [])?
-    match raw.body.get_view("license") {
-        .Some(v) => decode_license(v),
-        .None => fail Error.Decode { detail: "missing 'license' object", endpoint: "getLicense" },
-    }
+    decode_license(require_object(raw, "license", "getLicense")?)
 }
 
 /// Returns the current media library scan status (`getScanStatus`).
 pub fn Client.get_scan_status(c: Client) -> ScanStatus needs { http.Client, std.sys.Random } fails { Error } {
     let raw: RawResponse = c.call_raw("getScanStatus", [])?
-    match raw.body.get_view("scanStatus") {
-        .Some(v) => decode_scan_status(v),
-        .None => fail Error.Decode { detail: "missing 'scanStatus' object", endpoint: "getScanStatus" },
-    }
+    decode_scan_status(require_object(raw, "scanStatus", "getScanStatus")?)
 }
 
 /// Triggers a media library scan and returns the resulting scan status (`startScan`).
 pub fn Client.start_scan(c: Client) -> ScanStatus needs { http.Client, std.sys.Random } fails { Error } {
     let raw: RawResponse = c.call_raw("startScan", [])?
-    match raw.body.get_view("scanStatus") {
-        .Some(v) => decode_scan_status(v),
-        .None => fail Error.Decode { detail: "missing 'scanStatus' object", endpoint: "startScan" },
-    }
+    decode_scan_status(require_object(raw, "scanStatus", "startScan")?)
 }
 
 /// Returns account details and roles for `username` (`getUser`).
 pub fn Client.get_user(c: Client, username: str) -> User needs { http.Client, std.sys.Random } fails { Error } {
     let params: Vec<Param> = [Param.new("username", username)]
     let raw: RawResponse = c.call_raw("getUser", params.view_of())?
-    match raw.body.get_view("user") {
-        .Some(v) => decode_user(v),
-        .None => fail Error.Decode { detail: "missing 'user' object", endpoint: "getUser" },
-    }
+    decode_user(require_object(raw, "user", "getUser")?)
 }
