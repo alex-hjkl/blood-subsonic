@@ -65,6 +65,16 @@ pub fn ServerCapabilities.supports_api_key(caps: ServerCapabilities) -> bool {
     caps.supports("apiKeyAuthentication", 1u64)
 }
 
+/// Whether the server supports seeking by time in transcoded music streams.
+pub fn ServerCapabilities.supports_transcode_offset(caps: ServerCapabilities) -> bool {
+    caps.supports("transcodeOffset", 1u64)
+}
+
+/// Whether the server supports queues addressed by index, including repeated tracks.
+pub fn ServerCapabilities.supports_index_based_queue(caps: ServerCapabilities) -> bool {
+    caps.supports("indexBasedQueue", 1u64)
+}
+
 /// Connects with `ping` and, when the server reports `openSubsonic: true`, also queries
 /// `getOpenSubsonicExtensions`.
 pub fn Client.discover(

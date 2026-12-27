@@ -500,3 +500,128 @@ test "Client can be cloned and shared across concurrent fork tasks" {
         }
     }
 }
+
+test "playlist edits, queue order and scrobbling preserve wire parameters for GET and form POST" {
+    let methods: Vec<RequestMethod> = [.Get, .PostForm]
+    for i in 0..methods.len() {
+        provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+            let client = Client.new(Config {
+                base_url: "https://music.test",
+                auth: .Anonymous,
+                request_method: methods[i],
+            })?
+            let endpoints: Vec<str> = ["updatePlaylist", "savePlayQueueByIndex", "scrobble", "scrobble", "savePlayQueueByIndex"]
+            // The final two calls reuse the queue and scrobble routes.
+            for j in 0..3u64 {
+                http.ClientStubCtrl.on(if i == 0u64 { .Get } else { .Post },
+                    .Exact { path: "/rest/${endpoints[j]}" }, 200u16, r#"{"subsonic-response":{"status":"ok"}}"#)
+            }
+            client.update_playlist(UpdatePlaylistOptions {
+                playlist_id: "pl",
+                name: .Some("Я +&"),
+                is_public: .Some(false),
+                song_ids_to_add: ["b", "a", "b"],
+                song_indices_to_remove: [0u64, 3u64],
+            })?
+            client.save_play_queue_by_index(SavePlayQueueByIndexOptions {
+                song_ids: ["b", "a", "b"], current_index: .Some(2u64), position_ms: .Some(12003u64),
+            })?
+            client.report_now_playing("b")?
+            client.scrobble_played("b", .Some(1700000000000u64))?
+            client.save_play_queue_by_index(SavePlayQueueByIndexOptions {})?
+            let reqs = http.ClientStubCtrl.requests()
+            assert reqs.len() == endpoints.len()
+            let space: str = if i == 0u64 { "%20" } else { "+" }
+            let expected: Vec<str> = [
+                "&playlistId=pl&name=%D0%AF${space}%2B%26&public=false&songIdToAdd=b&songIdToAdd=a&songIdToAdd=b&songIndexToRemove=0&songIndexToRemove=3",
+                "&id=b&id=a&id=b&currentIndex=2&position=12003",
+                "&id=b&submission=false",
+                "&id=b&submission=true&time=1700000000000",
+                "",
+            ]
+            for j in 0..reqs.len() {
+                let url = "https://music.test/rest/${endpoints[j]}"
+                let params = "v=1.16.1&c=blood-subsonic&f=json${expected[j]}"
+                if i == 0u64 {
+                    assert reqs[j].url == "${url}?${params}"
+                } else {
+                    assert reqs[j].url == url
+                    assert reqs[j].body is .Text { data } && data == params
+                }
+            }
+        }
+    }
+}
+
+test "invalid indexed queues fail locally without touching the server" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        let c = stub_client()?
+        let invalid: Vec<SavePlayQueueByIndexOptions> = [
+            SavePlayQueueByIndexOptions { current_index: .Some(0u64) },
+            SavePlayQueueByIndexOptions { song_ids: ["a"] },
+            SavePlayQueueByIndexOptions { song_ids: ["a"], current_index: .Some(1u64) },
+        ]
+        for i in 0..invalid.len() {
+            assert (try c.save_play_queue_by_index(invalid[i])) is .Err { error: .InvalidConfig { .. } }
+        }
+        assert http.ClientStubCtrl.requests().is_empty()
+    }
+}
+
+test "binary requests ask for JSON errors and close unexpected document bodies" {
+    let types: Vec<str> = ["Application/JSON; charset=utf-8", "application/xml", "text/xml", "text/html; charset=UTF-8"]
+    for i in 0..types.len() {
+        provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+            let c = stub_client()?
+            let headers = http.ClientHeaders.new()
+            headers.set("Content-Type", types[i])?
+            let payload = if i == 0u64 {
+                r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"echoed-secret"}}}"#
+            } else {
+                "<error/>"
+            }
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/rest/stream" }, 200u16, headers.clone(), std.bytes.of_str(payload)))
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/rest/getCoverArt" }, 200u16, move headers, std.bytes.of_str(payload)))
+            match try c.open_stream("gone", StreamOptions {}) {
+                .Ok { value: stream } => {
+                    stream.close()
+                    assert false
+                },
+                .Err { error: err } => {
+                    assert !std.text.show(err).contains("echoed-secret")
+                    if i == 0u64 { assert err.is_not_found() } else { assert err is .Decode { .. } }
+                },
+            }
+            assert (try c.fetch_cover_art("gone", .None)).is_err()
+            let reqs = http.ClientStubCtrl.requests()
+            assert reqs[0].url.contains("&f=json&")
+            assert reqs[1].url.contains("&f=json&")
+            assert http.ClientStubCtrl.open_body_count() == 0u64
+        }
+    }
+}
+
+test "download exposes ignored ranges and closes an unsatisfiable range" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        let c = stub_client()?
+        http.ClientStubCtrl.on_get("/rest/download", 200u16, "original")
+        let stream = c.open_download("track", .Some(ByteRange.from(3u64)))?
+        assert stream.status == 200u16
+        assert stream.content_range == .None
+        stream.close()
+        assert http.ClientStubCtrl.requests()[0].headers.get("Range") == .Some("bytes=3-")
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        let c = stub_client()?
+        http.ClientStubCtrl.on_get("/rest/download", 416u16, "")
+        match try c.open_download("track", .Some(ByteRange.from(999u64))) {
+            .Ok { value: stream } => {
+                stream.close()
+                assert false
+            },
+            .Err { error: err } => assert err is .HttpStatus { status: 416u16, .. },
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+}

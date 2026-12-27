@@ -41,7 +41,8 @@ test "parse_subsonic_envelope maps Subsonic and OpenSubsonic API error codes" {
         let res = try parse_subsonic_envelope(payload, "getSong")
         match res {
             .Err { error: err } => {
-                assert err == Error.Api { code: expected_code, message: "boom", endpoint: "getSong" }
+                assert err is Error.Api { code, endpoint, .. } && code == expected_code && endpoint == "getSong"
+                assert !std.text.show(err).contains("boom")
                 assert err.is_auth_error() == want_auth
                 assert err.is_not_found() == want_not_found
                 assert !err.is_retryable()
@@ -164,4 +165,14 @@ test "decode_album handles single-object song field and omitted empty arrays" {
     }
     assert pl.id == "pl-1"
     assert pl.entries.is_empty()
+}
+
+test "extension discovery accepts numeric strings without accepting invalid versions" {
+    let raw = parse_subsonic_envelope(r#"{"subsonic-response":{"status":"ok","openSubsonicExtensions":[{"name":"transcodeOffset","versions":[null,"bad","1"]},{"name":"indexBasedQueue","versions":"1"}]}}"#, "getOpenSubsonicExtensions")?
+    let extensions: Vec<OpenSubsonicExtension> = []
+    json_for_each_item(raw.body, "openSubsonicExtensions", { item => extensions.push(decode_extension(item)) })
+    let caps = ServerCapabilities { server: raw.server, extensions }
+    assert caps.supports_transcode_offset()
+    assert caps.supports_index_based_queue()
+    assert !caps.supports("transcodeOffset", 2u64)
 }

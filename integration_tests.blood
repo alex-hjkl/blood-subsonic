@@ -1,5 +1,5 @@
 /// Real loopback HTTP server integration tests using `http.BoundServer` on `127.0.0.1:0`
-/// (ephemeral port) and `http.ClientFetch` — no external servers required.
+/// (ephemeral port) and `http.Client.Reactor` — no external servers required.
 namespace subsonic
 
 /// Validates that the incoming request carries a valid salted MD5 token for `alice` / `sesame`.
@@ -105,7 +105,7 @@ test "end-to-end loopback HTTP integration against mock OpenSubsonic server" {
         std.sys.Host,
         std.tasks.PoolTasks,
         http.DnsLookup,
-        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+        http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }),
     } {
         let ch: std.sync.Channel<http.ServerHandle> = std.sync.Channel.new<http.ServerHandle>(1u64)
         defer {
@@ -193,7 +193,7 @@ test "end-to-end loopback HTTP integration against mock OpenSubsonic server" {
             assert art.data[0] == 0x89u8
 
             // 5. Real streaming audio read
-            let stream: MediaStream = client.open_stream("s-1", StreamOptions {})?
+            let stream: MediaStream = client.clone().with_max_response_bytes(16u64)?.open_stream("s-1", StreamOptions {})?
             assert stream.content_type == .Some("audio/flac")
             let audio: Vec<u8> = []
             {

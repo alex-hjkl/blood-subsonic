@@ -1,0 +1,51 @@
+namespace subsonic
+
+test "Navidrome fixture playback and queue roundtrip" {
+    provide {
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        http.DnsLookup,
+        http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        let c = Client.connect("http://127.0.0.1:PORT_NUMBER", "fixture", "fixture-local")?
+        let caps = c.discover()?
+        assert caps.server.server_type == .Some("navidrome")
+        assert caps.supports_form_post()
+        assert caps.supports_index_based_queue()
+        let hits = c.search3("Fixture", SearchOptions {})?
+        assert hits.songs.len() == 1u64
+        let id = hits.songs[0].id.clone()
+        assert !id.is_empty()
+
+        let stream = c.open_stream(id, StreamOptions { format: .Some("raw") })?
+        let total: u64 = 0u64
+        {
+            defer stream.close()
+            loop {
+                let chunk = stream.read_chunk(65536u64)?
+                total += chunk.data.len()
+                if chunk.done { break }
+            }
+        }
+        assert total == 17640044u64
+
+        let download = c.open_download(id, .Some(ByteRange.between(0u64, 3u64)))?
+        assert download.status == 206u16
+        assert download.read_all(4u64)? == std.bytes.of_str("RIFF")
+
+        match try c.open_stream("missing", StreamOptions {}) {
+            .Ok { value: unexpected } => {
+                unexpected.close()
+                assert false
+            },
+            .Err { error: err } => assert err.is_not_found(),
+        }
+
+        let post = c.with_request_method(.PostForm)
+        post.save_play_queue_by_index(SavePlayQueueByIndexOptions {
+            song_ids: [id.clone(), id.clone()], current_index: .Some(1u64), position_ms: .Some(1234u64),
+        })?
+        let queue = post.get_play_queue_by_index()?
+        assert queue is .Some(q) && q.current_index == .Some(1u64) && q.position_ms == .Some(1234u64) && q.entries.len() == 2u64
+    }
+}

@@ -71,6 +71,25 @@ pub fn ApiErrorCode.code(c: ApiErrorCode) -> i64 {
     }
 }
 
+/// Server messages can echo credentials. Only expose local descriptions in errors.
+priv fn api_error_description(code: ApiErrorCode) -> str {
+    match code {
+        .Generic => "Server error",
+        .RequiredParameterMissing => "Missing or invalid parameter",
+        .IncompatibleClientProtocol => "Incompatible client protocol",
+        .IncompatibleServerProtocol => "Incompatible server protocol",
+        .WrongCredentials => "Wrong username or password",
+        .TokenAuthNotSupported => "Token authentication not supported",
+        .MechanismNotSupported => "Authentication mechanism not supported",
+        .ConflictingAuth => "Conflicting authentication methods",
+        .InvalidApiKey => "Invalid API key",
+        .NotAuthorized => "Not authorized",
+        .TrialExpired => "Trial expired",
+        .DataNotFound => "Data not found",
+        .Other { .. } => "Unknown server error",
+    }
+}
+
 impl std.Show for ApiErrorCode {
     fn show(x: Self, mut s: str) {
         match x {
@@ -189,7 +208,7 @@ impl std.Show for Error {
                 s.push(" on ")
                 s.push(endpoint)
                 s.push(" (")
-                s.push(url)
+                s.push(redact_url(url))
                 s.push(")")
             },
             .Timeout { phase, endpoint, url } => {
@@ -198,7 +217,7 @@ impl std.Show for Error {
                 s.push(") on ")
                 s.push(endpoint)
                 s.push(" (")
-                s.push(url)
+                s.push(redact_url(url))
                 s.push(")")
             },
             .Cancelled { endpoint } => {
@@ -209,7 +228,7 @@ impl std.Show for Error {
                 s.push("subsonic transport error on ")
                 s.push(endpoint)
                 s.push(" (")
-                s.push(url)
+                s.push(redact_url(url))
                 s.push("): ")
                 s.push(detail)
             },
@@ -229,12 +248,24 @@ impl std.Show for Error {
 
 /// Whether `key` is a sensitive Subsonic authentication query parameter (`p`, `t`, `s`, `apiKey`).
 priv fn is_sensitive_param_key(key: view str) -> bool {
-    key == "p" || key == "t" || key == "s" || key == "apiKey" || key == "apikey"
+    let decoded: str = ""
+    try { std.url.decode_component(key, mut decoded)? } catch {
+        std.Malformed { .. } => return true,
+    }
+    decoded.eq_ignore_ascii_case("p") || decoded.eq_ignore_ascii_case("t")
+        || decoded.eq_ignore_ascii_case("s") || decoded.eq_ignore_ascii_case("apiKey")
 }
 
 /// Returns a copy of `url` with sensitive Subsonic query parameters (`p`, `t`, `s`, `apiKey`)
 /// replaced by `REDACTED`, preserving all other components for safe logging and diagnostics.
 pub fn redact_url(url: str) -> str {
+    // Config.Show can run before validation. Fail closed on ambiguous authorities.
+    if url.contains("@") {
+        let parsed = try { std.url.parse_view(url)? } catch {
+            std.Malformed { .. } => return "<REDACTED>",
+        }
+        if !parsed.userinfo.is_empty() { return "<REDACTED>" }
+    }
     let q_idx: u64 = url.find("?") catch { NotFound { .. } => return url.clone() }
     let base: view str = url[0..q_idx]
     let rest: view str = url[q_idx + 1..url.len()]

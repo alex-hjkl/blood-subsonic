@@ -54,7 +54,7 @@ pub fn Client.create_playlist(
     }
     let raw: RawResponse = c.call_raw("createPlaylist", params.view_of())?
     match raw.body.get_view("playlist") {
-        .Some(v) => .Some(decode_playlist(v)),
+        .Some(v) => if v.is_object() { .Some(decode_playlist(v)) } else { .None },
         .None => .None,
     }
 }

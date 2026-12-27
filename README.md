@@ -79,13 +79,14 @@ pub fn main() fails { subsonic.Error, std.sys.IoError } {
 
 ### Connecting to a Local / LAN Server (e.g. `http://127.0.0.1:4533`)
 
-Blood's `http.Client.Host` fails closed on cleartext `http://` and private RFC 6890 IP addresses by default. For local or LAN Navidrome instances, provide `http.ClientFetch` (or `http.Client.Reactor`) with explicit opt-in:
+Blood's `http.Client.Host` fails closed on cleartext `http://` and private RFC 6890 IP addresses by default. For local or LAN Navidrome instances, use `http.Client.Reactor` with explicit opt-in:
 
 ```blood
 provide {
     std.sys.Host,
+    std.tasks.PoolTasks,
     http.DnsLookup,
-    http.ClientFetch(http.ClientFetchConfig {
+    http.Client.Reactor(http.ClientReactorConfig {
         allow_http: true,
         allow_private_ips: true,
     }),
@@ -149,6 +150,8 @@ provide {
 
 ## Streaming Audio Without Buffering
 
+Use `http.Client.Reactor` for incremental reads. `http.ClientFetch` buffers the entire response before returning and rejects files above `max_response_bytes` (16 MiB by default). The same limit protects buffered JSON, artwork and downloads.
+
 `Client.open_stream` returns a `linear` `MediaStream` handle (optionally with a `ByteRange` for HTTP `206 Partial Content` seeking). Blood's compiler enforces that `stream.close()` is called on every control-flow path (including early `?` exits via `defer`), or you can drain a bounded slice with `stream.read_all(max_bytes)?`:
 
 ```blood
@@ -162,6 +165,12 @@ loop {
     if chunk.done { break }
 }
 ```
+
+For offline storage, call `client.open_download(song.id, .None)?` and consume the same linear handle. To resume, pass `.Some(subsonic.ByteRange.from(offset))`. Check for HTTP 206 and a matching `content_range` before appending. HTTP 200 means the server returned the whole file. A rejected range raises `Error.HttpStatus` with status 416.
+
+Internal media requests ask for JSON error envelopes. Unexpected XML and HTML content types raise `Error.Decode`. External playback URLs keep the server's default response format and contain credentials. Redact them before logging.
+
+Use `caps.supports_transcode_offset()` before seeking by time in transcoded music and `caps.supports_index_based_queue()` before saving duplicate tracks by index. Provide a valid zero-based index for a non-empty queue. Empty options clear it.
 
 ## Calling Custom or Future OpenSubsonic Endpoints
 
@@ -183,7 +192,7 @@ let raw: subsonic.RawResponse = client.call_raw(
 | **Playlists** | `get_playlists`, `get_playlist`, `create_playlist`, `update_playlist`, `delete_playlist` |
 | **Annotations & Playback** | `star`, `unstar`, `set_rating`, `scrobble`, `report_now_playing`, `scrobble_played`, `get_play_queue`, `save_play_queue`, `get_play_queue_by_index`, `save_play_queue_by_index` |
 | **Bookmarks, Radio & Shares** | `get_bookmarks`, `create_bookmark`, `delete_bookmark`, `get_internet_radio_stations`, `create_internet_radio_station`, `update_internet_radio_station`, `delete_internet_radio_station`, `get_shares`, `create_share`, `update_share`, `delete_share` |
-| **Media & Artwork** | `stream_url`, `download_url`, `cover_art_url`, `open_stream` (with `ByteRange` / `MediaStream.read_all`), `fetch_cover_art`, `fetch_download` |
+| **Media & Artwork** | `stream_url`, `download_url`, `cover_art_url`, `open_stream` (with `ByteRange` / `MediaStream.read_all`), `fetch_cover_art`, `fetch_download`, `open_download` |
 | **Extensibility & Config** | `call_raw`, `build_url`, `build_url_with_salt`, `with_request_method`, `with_timeout`, `with_max_response_bytes`, `with_use_view_suffix` |
 
 ## Error Handling
@@ -191,7 +200,7 @@ let raw: subsonic.RawResponse = client.call_raw(
 All fallible client methods raise `subsonic.Error`:
 
 - `Error.InvalidConfig` — invalid URL, empty client name, rating outside `0..=5`, etc.
-- `Error.Api { code, message, endpoint }` — typed `ApiErrorCode` (`WrongCredentials`, `InvalidApiKey`, `DataNotFound`, `NotAuthorized`, etc.)
+- `Error.Api { code, message, endpoint }` — typed `ApiErrorCode` (`WrongCredentials`, `InvalidApiKey`, `DataNotFound`, `NotAuthorized`, etc.). The library generates the message locally because server text may echo credentials.
 - `Error.HttpStatus { status, endpoint, url }` — non-2xx HTTP status (URL redacted)
 - `Error.Timeout { phase, endpoint, url }` — connect, header, idle, or total timeout (URL redacted)
 - `Error.Cancelled { endpoint }` — structured task-scope cancellation
@@ -212,6 +221,8 @@ blood test
 Tests include:
 - **Deterministic unit tests** (`auth_tests.blood`, `models_tests.blood`, `client_tests.blood`) using `http.Client.Stub` and `std.sys.Random.Fixed`.
 - **End-to-end loopback HTTP integration tests** (`integration_tests.blood`) running an in-process mock OpenSubsonic/Navidrome server on `127.0.0.1:0` via `http.BoundServer`.
+
+With Navidrome 0.66.0 and Python 3 on PATH, run `python3 tests/navidrome.py` for an additional compatibility test. It starts an isolated loopback server and generates a silent WAV larger than 16 MiB. It checks discovery, search, complete playback, partial download, missing media and a duplicate-track queue round trip. Linux CI runs this test.
 
 Run the included CLI example ([examples/browse_cli/main.blood](examples/browse_cli/main.blood)) against your server:
 

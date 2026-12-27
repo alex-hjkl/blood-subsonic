@@ -43,3 +43,11 @@ jobs:
 
       - name: Build CLI example
         run: blood build --dev browse_cli.main -o /tmp/browse-cli
+
+      - name: Verify playback against Navidrome 0.66.0
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://github.com/navidrome/navidrome/releases/download/v0.66.0/navidrome_0.66.0_linux_amd64.tar.gz -o "$RUNNER_TEMP/navidrome.tar.gz"
+          echo "97e01f314a3539e3a9d6d5872180a41a51aa1de027aa9ba336fb7bedd0a9d916  $RUNNER_TEMP/navidrome.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/navidrome.tar.gz" -C "$RUNNER_TEMP" navidrome
+          PATH="$RUNNER_TEMP:$PATH" python3 tests/navidrome.py

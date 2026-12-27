@@ -86,7 +86,8 @@ pub fn Client.cover_art_url(
     c.build_url("getCoverArt", params.view_of(), false)?
 }
 
-/// Opens an incremental audio stream (`/rest/stream`) without buffering the full track in RAM.
+/// Opens an audio stream (`/rest/stream`). Use http.Client.Reactor for incremental reads.
+/// ClientFetch buffers up to max_response_bytes before returning.
 ///
 /// Uses streaming-friendly HTTP timeouts (no total transfer ceiling, idle timeout preserved).
 /// Call [[MediaStream.close]] (for example with `defer`) to release the connection.
@@ -95,18 +96,38 @@ pub fn Client.open_stream(
     id: str,
     options: StreamOptions,
 ) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
-    let range_header: Option<str> = match options.range {
+    let params: Vec<Param> = build_stream_params(id, options)
+    open_media(c, "stream", params.view_of(), options.range)?
+}
+
+/// Opens the original file for incremental offline download. Use Client.Reactor for streaming.
+/// When resuming, check for 206 and verify content_range before appending to a partial file.
+pub fn Client.open_download(
+    c: Client,
+    id: str,
+    range: Option<ByteRange>,
+) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
+    let params: Vec<Param> = [Param.new("id", id)]
+    open_media(c, "download", params.view_of(), range)?
+}
+
+priv fn open_media(
+    c: Client,
+    endpoint: str,
+    params: [Param],
+    range: Option<ByteRange>,
+) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
+    let range_header: Option<str> = match range {
         .Some(r) => .Some(r.to_header_value()?),
         .None => .None,
     }
-    let params: Vec<Param> = build_stream_params(id, options)
     let stream_timeout: http.ClientTimeout = http.ClientTimeout {
         connect_ms: c.timeout.connect_ms,
         headers_ms: c.timeout.headers_ms,
         total_ms: 0u64,
         idle_ms: c.timeout.idle_ms,
     }
-    open_binary_stream(c, "stream", params.view_of(), stream_timeout, range_header)?
+    open_binary_stream(c, endpoint, params, stream_timeout, range_header)?
 }
 
 /// Fetches cover artwork bytes (`/rest/getCoverArt`) into memory.

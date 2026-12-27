@@ -69,7 +69,7 @@ pub struct Client {
 impl std.Show for Client {
     fn show(x: Self, mut s: str) {
         s.push("Client { rest_base: \"")
-        s.push(x.rest_base)
+        s.push(redact_url(x.rest_base))
         s.push("\", auth: ")
         std.Show.show(x.auth, mut s)
         s.push(", client_name: \"")
@@ -89,7 +89,13 @@ priv fn normalize_rest_base(raw_base: str) -> str fails { Error } {
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         fail Error.InvalidConfig { detail: "base_url must start with http:// or https://" }
     }
-    if trimmed.contains("?") || trimmed.contains("#") {
+    let parsed = try { std.url.parse_view(trimmed)? } catch {
+        std.Malformed { .. } => fail Error.InvalidConfig { detail: "invalid base_url" },
+    }
+    if parsed.host.is_empty() || !parsed.userinfo.is_empty() {
+        fail Error.InvalidConfig { detail: "base_url requires a host without credentials" }
+    }
+    if parsed.query.is_some() || parsed.fragment.is_some() {
         fail Error.InvalidConfig { detail: "base_url must not contain a query string or fragment" }
     }
     let end: u64 = trimmed.len()
@@ -97,9 +103,6 @@ priv fn normalize_rest_base(raw_base: str) -> str fails { Error } {
         end -= 1u64
     }
     let clean: view str = trimmed[0..end]
-    if clean == "http:/" || clean == "https:/" || clean == "http:" || clean == "https:" {
-        fail Error.InvalidConfig { detail: "base_url is missing a host" }
-    }
     if clean.ends_with("/rest") {
         clean.to_owned()
     } else {
@@ -242,8 +245,7 @@ priv fn Client.assemble_params(
     all
 }
 
-/// Builds a signed URL for `endpoint` with `params` (omitting `f=json` when `json_format` is
-/// `false`, which is required for binary endpoints like `stream`, `download`, and `getCoverArt`).
+/// Builds a signed URL, optionally requesting JSON envelopes with `f=json`.
 pub fn Client.build_url(
     c: Client,
     endpoint: str,
@@ -335,6 +337,9 @@ pub fn Client.call_raw(
     endpoint: str,
     params: [Param],
 ) -> RawResponse needs { http.Client, std.sys.Random } fails { Error } {
+    if endpoint.is_empty() || endpoint.contains("?") || endpoint.contains("#") {
+        fail Error.InvalidConfig { detail: "pass endpoint parameters separately" }
+    }
     let all: Vec<Param> = c.assemble_params(params, true)?
     let req: http.ClientRequest = match c.request_method {
         .Get => {
@@ -451,7 +456,7 @@ priv fn fetch_binary(
     params: [Param],
     max_bytes: u64,
 ) -> MediaBytes needs { http.Client, std.sys.Random } fails { Error } {
-    let url: str = c.build_url(endpoint, params, false)?
+    let url: str = c.build_url(endpoint, params, true)?
     let req: http.ClientRequest = c.configure_request(
         http.ClientRequest.get(url),
         "*/*",
@@ -465,7 +470,11 @@ priv fn fetch_binary(
         err => fail map_http_error(err, endpoint),
     }
     let ct: Option<str> = resp.header("content-type")
-    if is_json_content_type(ct) {
+    let kind = media_response_kind(ct)
+    if kind is .Document {
+        fail Error.Decode { detail: "expected media, received XML or HTML", endpoint: endpoint.clone() }
+    }
+    if kind is .Json {
         let _ = parse_subsonic_envelope(resp.bytes(), endpoint)?
         fail Error.Decode { detail: "expected binary response, got JSON envelope", endpoint: endpoint.clone() }
     }
@@ -485,7 +494,7 @@ priv fn open_binary_stream(
     timeout: http.ClientTimeout,
     range_header: Option<str>,
 ) -> MediaStream needs { http.Client, std.sys.Random } fails { Error } {
-    let url: str = c.build_url(endpoint, params, false)?
+    let url: str = c.build_url(endpoint, params, true)?
     let req: http.ClientRequest = c.configure_request(
         http.ClientRequest.get(url),
         "*/*",
@@ -512,7 +521,12 @@ priv fn open_binary_stream(
         fail Error.HttpStatus { status, endpoint: endpoint.clone(), url: redact_url(url) }
     }
     let ct: Option<str> = headers.get("content-type")
-    if is_json_content_type(ct) {
+    let kind = media_response_kind(ct)
+    if kind is .Document {
+        http.Client.close_body_quiet(move body)
+        fail Error.Decode { detail: "expected media, received XML or HTML", endpoint: endpoint.clone() }
+    }
+    if kind is .Json {
         // Subsonic servers often return HTTP 200 with a JSON error envelope on stream failure.
         let err_bytes: Vec<u8> = read_small_error_body(move body, endpoint)?
         let _ = parse_subsonic_envelope(err_bytes.view_of(), endpoint)?
@@ -553,10 +567,23 @@ priv fn read_small_error_body(
     out
 }
 
-priv fn is_json_content_type(ct: Option<str>) -> bool {
-    match ct {
-        .Some(v) => v.contains("application/json") || v.contains("text/json"),
-        .None => false,
+@derive(Copy)
+priv enum MediaResponseKind {
+    Binary,
+    Json,
+    Document,
+}
+
+priv fn media_response_kind(ct: Option<str>) -> MediaResponseKind {
+    let value = ct ?? ""
+    let end = value.find(";") catch { NotFound { .. } => value.len() }
+    let mime = std.text.ascii_lower_str(value[0..end].trim())
+    if mime == "application/json" || mime == "text/json" || mime.ends_with("+json") {
+        .Json
+    } else if mime == "application/xml" || mime == "text/xml" || mime == "text/html" || mime == "application/xhtml+xml" {
+        .Document
+    } else {
+        .Binary
     }
 }
 

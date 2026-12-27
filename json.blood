@@ -28,10 +28,10 @@ priv fn parse_subsonic_envelope(bytes: [u8], endpoint: str) -> RawResponse fails
         match body_view.get_view("error") {
             .Some(err_obj) => {
                 let raw_code: i64 = json_i64(err_obj, "code") ?? 0
-                let msg: str = json_str(err_obj, "message") ?? "unknown server error"
+                let code = ApiErrorCode.from_i64(raw_code)
                 fail Error.Api {
-                    code: ApiErrorCode.from_i64(raw_code),
-                    message: msg,
+                    code,
+                    message: api_error_description(code),
                     endpoint: endpoint.clone(),
                 }
             },
@@ -44,7 +44,7 @@ priv fn parse_subsonic_envelope(bytes: [u8], endpoint: str) -> RawResponse fails
     }
     if status != "ok" {
         fail Error.Decode {
-            detail: "unexpected subsonic-response status '$status'",
+            detail: "unexpected subsonic-response status",
             endpoint: endpoint.clone(),
         }
     }
@@ -104,6 +104,10 @@ priv fn json_u64(obj: std.json.Value, key: str) -> Option<u64> {
         .Some(v) => v,
         .None => return .None,
     }
+    json_unsigned(v)
+}
+
+priv fn json_unsigned(v: std.json.Value) -> Option<u64> {
     match v {
         .Number { .. } => v.as_u64(),
         .Str { value } => try { .Some(std.num.parse_u64(value.trim())?) } catch {
@@ -192,7 +196,7 @@ priv fn json_str_list(obj: std.json.Value, key: str) -> Vec<str> {
 priv fn json_u64_list(obj: std.json.Value, key: str) -> Vec<u64> {
     let out: Vec<u64> = []
     json_for_each_item(obj, key, { item =>
-        if item.as_u64() is .Some(n) {
+        if json_unsigned(item) is .Some(n) {
             out.push(n)
         }
     })

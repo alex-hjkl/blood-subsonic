@@ -136,3 +136,13 @@ test "Client.new rejects invalid configuration" {
     })
     assert zero_limit.is_err()
 }
+
+test "credential-bearing authorities and encoded auth keys are safe before validation" {
+    let cfg = Config { base_url: "https://alice:marker@music.test", auth: .Anonymous }
+    assert !std.text.show(cfg).contains("marker")
+    assert (try Client.new(move cfg)).is_err()
+    assert (try Client.connect("https:///path", "alice", "pw")).is_err()
+    assert !std.text.show(Param.new("apiKey", "marker")).contains("marker")
+    assert redact_url("https://music.test/?%74=marker&APIKEY=marker&id=42") == "https://music.test/?%74=REDACTED&APIKEY=REDACTED&id=42"
+    assert Client.connect("https://[::1]:4533/music@home/", "alice", "pw")?.rest_base() == "https://[::1]:4533/music@home/rest"
+}

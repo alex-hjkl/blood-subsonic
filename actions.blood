@@ -178,6 +178,14 @@ pub fn Client.save_play_queue_by_index(
     c: Client,
     options: SavePlayQueueByIndexOptions,
 ) needs { http.Client, std.sys.Random } fails { Error } {
+    match options.current_index {
+        .Some(index) => if index >= options.song_ids.len() {
+            fail Error.InvalidConfig { detail: "current_index must refer to an entry in the queue" }
+        },
+        .None => if !options.song_ids.is_empty() {
+            fail Error.InvalidConfig { detail: "current_index is required for a non-empty queue" }
+        },
+    }
     let params: Vec<Param> = []
     for i in 0..options.song_ids.len() {
         params.push(Param.new("id", options.song_ids[i]))

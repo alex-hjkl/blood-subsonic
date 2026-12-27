@@ -2,10 +2,18 @@
 namespace subsonic
 
 /// A single key/value query or form parameter passed to an OpenSubsonic endpoint.
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct Param {
     pub key: str,
     pub value: str,
+}
+
+impl std.Show for Param {
+    fn show(x: Self, mut s: str) {
+        s.push("Param { key: ")
+        s.push(x.key)
+        s.push(", value: <REDACTED> }")
+    }
 }
 
 /// Constructs a [[Param]] from `key` and `value`.
