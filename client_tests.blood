@@ -255,7 +255,8 @@ test "media URLs, cover art fetch, JSON error on binary endpoint, and incrementa
         assert surl.contains("maxBitRate=192")
         assert !surl.contains("f=json")
 
-        let art: MediaBytes = c.fetch_cover_art("al-1", .Some(300u64))?
+        assert (try c.cover_art("al-1", CoverOptions { max_bytes: .Some(0) })) is .Err(.InvalidConfig { .. })
+        let art: MediaBytes = c.cover_art("al-1", CoverOptions { size: .Some(300), max_bytes: .Some(4) })?
         assert art.data == [0xffu8, 0xd8u8, 0xffu8, 0xe0u8]
         assert art.content_type == .Some("image/jpeg")
         assert art.content_length == .Some(4u64)

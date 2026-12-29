@@ -336,15 +336,29 @@ priv fn open_media(
     }
 }
 
+@derive(Copy)
+pub struct CoverOptions {
+    pub size: Option<u64> = .None,
+    pub max_bytes: Option<u64> = .None,
+}
+
 /// Fetches cover artwork bytes (`/rest/getCoverArt`) into memory.
 pub fn Client.fetch_cover_art(
     c: Client,
     id: str,
     size: Option<u64>,
 ) -> MediaBytes needs { http.Client, std.sys.Random } fails { Error } {
+    c.cover_art(id, CoverOptions { size })?
+}
+
+/// Request a thumbnail and optionally lower the response cap for this request.
+pub fn Client.cover_art(c: Client, id: str, options: CoverOptions)
+    -> MediaBytes needs { http.Client, std.sys.Random } fails { Error } {
+    let limit = std.num.min(options.max_bytes ?? c.max_response_bytes, c.max_response_bytes)
+    if limit == 0 { fail .InvalidConfig { detail: "max_bytes must be positive" } }
     let params: Vec<Param> = [Param.new("id", id)]
-    push_param_opt_u64(mut params, "size", size)
-    fetch_binary(c, "getCoverArt", params.view_of(), c.max_response_bytes)?
+    push_param_opt_u64(mut params, "size", options.size)
+    fetch_binary(c, "getCoverArt", params.view_of(), limit)?
 }
 
 /// Downloads the original unmodified track bytes (`/rest/download`) into memory, bounded by
