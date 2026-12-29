@@ -190,7 +190,7 @@ test "end-to-end loopback HTTP integration against mock OpenSubsonic server" {
             assert (try client.cover_art("al-1", CoverOptions { max_bytes: .Some(7) })).is_err()
             let small = client.clone().with_max_response_bytes(7)?
             assert (try small.cover_art("al-1", CoverOptions { max_bytes: .Some(16) })).is_err()
-            let art: MediaBytes = client.fetch_cover_art("al-1", .Some(512u64))?
+            let art: MediaBytes = client.cover_art("al-1")?
             assert art.content_type == .Some("image/png")
             assert art.data.len() == 8u64
             assert art.data[0] == 0x89u8

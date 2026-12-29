@@ -696,7 +696,7 @@ test "song cursor detects ignored offsets and does not skip short pages" {
         http.ClientStubCtrl.on_get("/rest/search3", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1","searchResult3":{"song":[{"id":"s1","title":"A"}]}}}"#)
         let c = stub_client()?
         assert (try c.song_pages(PageOptions { size: 0 })) is .Err(.InvalidConfig { .. })
-        let pages = c.song_pages(PageOptions {})?
+        let pages = c.song_pages()?
         let .Some(songs) = pages.next()? else { assert false; return }
         assert songs.len() == 1 && songs[0].id == "s1"
         assert pages.offset == 1
@@ -711,7 +711,7 @@ test "empty song page and single-song favorites" {
         http.ClientStubCtrl.on_get("/rest/star", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
         http.ClientStubCtrl.on_get("/rest/unstar", 200u16, r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#)
         let c = stub_client()?
-        let pages = c.song_pages(PageOptions {})?
+        let pages = c.song_pages()?
         assert pages.next()?.is_none()
         c.set_song_starred("s1", true)?
         c.set_song_starred("s1", false)?
@@ -735,4 +735,15 @@ test "cursor rejects the same page in a different order" {
     advance_page(mut pages, [i for i in 1u64..4u64])?
     assert (try advance_page(mut pages, [4u64 - i for i in 1u64..4u64])) is .Err(.Decode { .. })
     assert pages.done && pages.offset == 3
+}
+
+test "default search and stream options require no explicit options object" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/search3", 200u16, r#"{"subsonic-response":{"status":"ok","searchResult3":{}}}"#)
+        let c = stub_client()?
+        let result = c.search3("demo")?
+        assert result.songs.is_empty()
+        let url = c.stream_url("demo")?
+        assert url.contains("id=demo") && !url.contains("maxBitRate=")
+    }
 }
