@@ -716,3 +716,22 @@ test "empty song page and single-song favorites" {
         c.set_song_starred("s1", false)?
     }
 }
+
+test "summary pages tolerate singleton responses and preserve index fields" {
+    provide { http.Client.Stub(.empty()), std.sys.Random.Fixed } {
+        http.ClientStubCtrl.on_get("/rest/search3", 200u16, r#"{"subsonic-response":{"status":"ok","searchResult3":{"song":{"id":17,"title":"Title","album":null,"track":"2","isVideo":"false","displayAlbumArtist":"Owner","starred":"today"}}}}"#)
+        let pages = stub_client()?.song_pages(PageOptions {})?
+        let .Some(songs) = pages.next_summaries()? else { assert false; return }
+        assert songs.len() == 1 && songs[0].id == "17" && songs[0].track == .Some(2)
+        assert songs[0].album.is_none() && songs[0].display_album_artist == .Some("Owner")
+        assert songs[0].starred.is_some() && !songs[0].is_video
+        assert (try pages.next()) is .Err(.Decode { .. })
+    }
+}
+
+test "cursor rejects the same page in a different order" {
+    let pages = stub_client()?.song_pages(PageOptions {})?
+    advance_page(mut pages, [i for i in 1u64..4u64])?
+    assert (try advance_page(mut pages, [4u64 - i for i in 1u64..4u64])) is .Err(.Decode { .. })
+    assert pages.done && pages.offset == 3
+}

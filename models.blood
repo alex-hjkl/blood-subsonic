@@ -100,6 +100,28 @@ pub struct ReplayGain {
     pub fallback_gain: Option<f64> = .None,
 }
 
+/// Fields used for browsing, sorting and indexing a music library.
+@derive(std.Eq, std.Show)
+pub struct SongSummary {
+    pub id: str,
+    pub is_dir: bool = false,
+    pub title: str = "",
+    pub album: Option<str> = .None,
+    pub artist: Option<str> = .None,
+    pub track: Option<u64> = .None,
+    pub year: Option<i64> = .None,
+    pub cover_art: Option<str> = .None,
+    pub suffix: Option<str> = .None,
+    pub duration: Option<u64> = .None,
+    pub bit_rate: Option<u64> = .None,
+    pub path: Option<str> = .None,
+    pub is_video: bool = false,
+    pub disc_number: Option<u64> = .None,
+    pub starred: Option<str> = .None,
+    pub album_id: Option<str> = .None,
+    pub display_album_artist: Option<str> = .None,
+}
+
 /// Track or directory entry (`Child` in Subsonic / OpenSubsonic).
 @derive(std.Eq, std.Show)
 pub struct Song {
@@ -528,42 +550,75 @@ priv fn decode_replay_gain(obj: std.json.Value) -> Option<ReplayGain> {
     })
 }
 
-priv fn decode_song(v: std.json.Value) -> Song {
-    let media_type: Option<str> = match json_str(v, "mediaType") {
-        .Some(mt) => .Some(mt),
-        .None => json_str(v, "type"),
-    }
-    Song {
+priv fn decode_summary(v: std.json.Value) -> SongSummary {
+    SongSummary {
         id: json_str_or_empty(v, "id"),
-        parent: json_str(v, "parent"),
         is_dir: json_bool(v, "isDir") ?? false,
         title: json_str_or_empty(v, "title"),
         album: json_str(v, "album"),
         artist: json_str(v, "artist"),
         track: json_u64(v, "track"),
         year: json_i64(v, "year"),
-        genre: json_str(v, "genre"),
         cover_art: json_str(v, "coverArt"),
-        size: json_u64(v, "size"),
-        content_type: json_str(v, "contentType"),
         suffix: json_str(v, "suffix"),
-        transcoded_content_type: json_str(v, "transcodedContentType"),
-        transcoded_suffix: json_str(v, "transcodedSuffix"),
         duration: json_u64(v, "duration"),
         bit_rate: json_u64(v, "bitRate"),
+        path: json_str(v, "path"),
+        is_video: json_bool(v, "isVideo") ?? false,
+        disc_number: json_u64(v, "discNumber"),
+        starred: json_str(v, "starred"),
+        album_id: json_str(v, "albumId"),
+        display_album_artist: json_str(v, "displayAlbumArtist"),
+    }
+}
+
+priv fn decode_summaries(body: std.json.Value) -> Vec<SongSummary> {
+    let songs: Vec<SongSummary> = []
+    if body.get_view("searchResult3") is .Some(result) {
+        json_for_each_item(result, "song", { item =>
+            if item.is_object() { songs.push(decode_summary(item)) }
+        })
+    }
+    songs
+}
+
+priv fn decode_song(v: std.json.Value) -> Song {
+    let summary = decode_summary(v)
+    let media_type: Option<str> = match json_str(v, "mediaType") {
+        .Some(mt) => .Some(mt),
+        .None => json_str(v, "type"),
+    }
+    Song {
+        id: summary.id,
+        parent: json_str(v, "parent"),
+        is_dir: summary.is_dir,
+        title: summary.title,
+        album: summary.album,
+        artist: summary.artist,
+        track: summary.track,
+        year: summary.year,
+        genre: json_str(v, "genre"),
+        cover_art: summary.cover_art,
+        size: json_u64(v, "size"),
+        content_type: json_str(v, "contentType"),
+        suffix: summary.suffix,
+        transcoded_content_type: json_str(v, "transcodedContentType"),
+        transcoded_suffix: json_str(v, "transcodedSuffix"),
+        duration: summary.duration,
+        bit_rate: summary.bit_rate,
         bit_depth: json_u64(v, "bitDepth"),
         sampling_rate: json_u64(v, "samplingRate"),
         channel_count: json_u64(v, "channelCount"),
-        path: json_str(v, "path"),
-        is_video: json_bool(v, "isVideo") ?? false,
+        path: summary.path,
+        is_video: summary.is_video,
         user_rating: json_u8(v, "userRating"),
         average_rating: json_f64(v, "averageRating"),
         play_count: json_u64(v, "playCount"),
-        disc_number: json_u64(v, "discNumber"),
+        disc_number: summary.disc_number,
         created: json_str(v, "created"),
-        starred: json_str(v, "starred"),
+        starred: summary.starred,
         played: json_str(v, "played"),
-        album_id: json_str(v, "albumId"),
+        album_id: summary.album_id,
         artist_id: json_str(v, "artistId"),
         media_type,
         bookmark_position: json_u64(v, "bookmarkPosition"),
@@ -572,7 +627,7 @@ priv fn decode_song(v: std.json.Value) -> Song {
         sort_name: json_str(v, "sortName"),
         music_brainz_id: json_str(v, "musicBrainzId"),
         display_artist: json_str(v, "displayArtist"),
-        display_album_artist: json_str(v, "displayAlbumArtist"),
+        display_album_artist: summary.display_album_artist,
         display_composer: json_str(v, "displayComposer"),
         explicit_status: json_str(v, "explicitStatus"),
         genres: decode_item_genres(v, "genres"),

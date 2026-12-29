@@ -48,3 +48,17 @@ pub fn bench_search3_10000(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_search3_100000(mut b: std.perf.Bencher) -> u64 {
     run_search_decode(mut b, 100000u64)
 }
+
+pub fn bench_summaries_1000(mut b: std.perf.Bencher) -> u64 {
+    let json = search_fixture(1000)
+    let sum = 0u64
+    while b.step() {
+        let raw = parse_subsonic_envelope(json, "search3") catch {
+            _ => { assert false; return 0u64 }
+        }
+        let songs = decode_summaries(raw.body)
+        assert songs.len() == 1000
+        sum += songs.len()
+    }
+    sum
+}

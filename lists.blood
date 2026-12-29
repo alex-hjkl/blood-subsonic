@@ -165,6 +165,15 @@ pub fn Client.search3(
     query: str,
     options: SearchOptions,
 ) -> SearchResult3 needs { http.Client, std.sys.Random } fails { Error } {
+    let raw = search_raw(c, query, options)?
+    match raw.body.get_view("searchResult3") {
+        .Some(v) => decode_search_result3(v),
+        .None => SearchResult3 {},
+    }
+}
+
+priv fn search_raw(c: Client, query: str, options: SearchOptions) -> RawResponse
+    needs { http.Client, std.sys.Random } fails { Error } {
     let params: Vec<Param> = [Param.new("query", query)]
     push_param_opt_u64(mut params, "artistCount", options.artist_count)
     push_param_opt_u64(mut params, "artistOffset", options.artist_offset)
@@ -173,11 +182,7 @@ pub fn Client.search3(
     push_param_opt_u64(mut params, "songCount", options.song_count)
     push_param_opt_u64(mut params, "songOffset", options.song_offset)
     push_param_opt_str(mut params, "musicFolderId", options.music_folder_id)
-    let raw: RawResponse = c.call_raw("search3", params.view_of())?
-    match raw.body.get_view("searchResult3") {
-        .Some(v) => decode_search_result3(v),
-        .None => SearchResult3 {},
-    }
+    c.call_raw("search3", params.view_of())?
 }
 
 @derive(Copy)
@@ -205,20 +210,42 @@ pub fn Client.song_pages(c: Client, options: PageOptions) -> SongPages fails { E
 pub fn SongPages.next(mut pages: SongPages) -> Option<Vec<Song>>
     needs { http.Client, std.sys.Random } fails { Error } {
     if pages.done { return .None }
-    let page = pages.client.search3("", SearchOptions {
+    let raw = pages.fetch_page()?
+    let songs = match raw.body.get_view("searchResult3") {
+        .Some(v) => decode_song_list(v, "song"),
+        .None => Vec.new<Song>(),
+    }
+    advance_page(mut pages, [std.hash.xxh64(song.id, 0) for song in songs])?
+    if pages.done { .None } else { .Some(move songs) }
+}
+
+/// Same cursor and offset as next(), without decoding extended metadata.
+pub fn SongPages.next_summaries(mut pages: SongPages) -> Option<Vec<SongSummary>>
+    needs { http.Client, std.sys.Random } fails { Error } {
+    if pages.done { return .None }
+    let raw = pages.fetch_page()?
+    let songs = decode_summaries(raw.body)
+    advance_page(mut pages, [std.hash.xxh64(song.id, 0) for song in songs])?
+    if pages.done { .None } else { .Some(move songs) }
+}
+
+priv fn SongPages.fetch_page(pages: SongPages) -> RawResponse
+    needs { http.Client, std.sys.Random } fails { Error } {
+    search_raw(pages.client, "", SearchOptions {
         song_count: .Some(pages.size), song_offset: .Some(pages.offset),
         artist_count: .Some(0), album_count: .Some(0)
     })?
-    if page.songs.is_empty() { pages.done = true; return .None }
+}
+
+priv fn advance_page(mut pages: SongPages, move ids: Vec<u64>) fails { Error } {
+    if ids.is_empty() { pages.done = true; return }
+    // Sort only fingerprints so a reordered repeat cannot loop forever.
+    ids.sort_by(|x: u64, y: u64| -> Ordering { x.cmp(y) })
     let hash = std.hash.Xxh64.new(0)
-    for song in page.songs {
-        hash.update("${song.id.len()}:")
-        hash.update(song.id)
-    }
+    for id in ids { hash.update("$id:") }
     if !pages.seen.insert(hash.finish()) {
         pages.done = true
         fail .Decode { endpoint: "search3", detail: "repeated song page" }
     }
-    pages.offset += page.songs.len()
-    .Some(move page.songs)
+    pages.offset += ids.len()
 }

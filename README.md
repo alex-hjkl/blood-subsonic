@@ -14,7 +14,7 @@ Package {
     entry: "my_player.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "subsonic", source: .Git { url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v0.3.1" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "subsonic", source: .Git { url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v0.4.0" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
@@ -159,3 +159,11 @@ offset unchanged for a retry. The server may change during enumeration, so
 deduplicate individual IDs when building an index.
 
 Use client.set_song_starred(id, true)? to favorite a song and false to undo it.
+
+### Compact song pages (0.4.0)
+
+Use `pages.next_summaries()?` for a library index. Each `SongSummary` contains
+the ID, title, album and artist names, album ID, display album artist, cover art,
+path, suffix, bitrate, track and disc numbers, year, duration, starred timestamp
+and directory/video flags. Use `next()?` for full metadata. Both calls advance
+the same cursor and reject a repeated page even when its IDs are reordered.
