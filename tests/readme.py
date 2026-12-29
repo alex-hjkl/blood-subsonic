@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(tmp, published):
-    manifest, main, lan, stream, pages = re.findall(
-        r"^```blood\n(.*?)^```$", (ROOT / "README.md").read_text(), re.M | re.S
-    )
+    blocks = re.compile(r"^```blood\n(.*?)^```$", re.M | re.S)
+    manifest, main, lan = blocks.findall((ROOT / "README.md").read_text())
+    stream, pages = blocks.findall((ROOT / "docs/usage.md").read_text())
     version = re.search(r'version: "([^"]+)"', (ROOT / "package.blood").read_text())[1]
     source = f'.Git {{ url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v{version}" }}'
     if source not in manifest:
