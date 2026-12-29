@@ -516,10 +516,7 @@ priv fn decode_contributors(obj: std.json.Value) -> Vec<Contributor> {
 }
 
 priv fn decode_replay_gain(obj: std.json.Value) -> Option<ReplayGain> {
-    let v: view std.json.Value = match obj.get_view("replayGain") {
-        .Some(v) => v,
-        .None => return .None,
-    }
+    let v: view std.json.Value = obj.get_view("replayGain")?
     if !v.is_object() { return .None }
     .Some(ReplayGain {
         track_gain: json_f64(v, "trackGain"),

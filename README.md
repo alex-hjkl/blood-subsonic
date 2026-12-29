@@ -2,7 +2,7 @@
 
 A Blood client for the [OpenSubsonic](https://opensubsonic.github.io/docs/) and Subsonic REST APIs. Use it to browse a music library, manage playlists and queues, or feed audio to a player. Your application handles decoding and playback.
 
-Tested with **Blood 0.0.25** and **Navidrome 0.66.0**. Other Subsonic servers may support different extensions.
+Tested with **Blood 0.0.26** and **Navidrome 0.66.0**. Other Subsonic servers may support different extensions.
 
 ## Installation
 
@@ -14,7 +14,7 @@ Package {
     entry: "my_player.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "subsonic", source: .Git { url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v0.3.0" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "subsonic", source: .Git { url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v0.3.1" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
