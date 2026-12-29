@@ -15,13 +15,37 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  plan:
+    name: Select build
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.select.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
+      - id: select
+        shell: bash
+        run: |
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main && -n "$(git tag --points-at HEAD --list 'v*')" ]]; then
+              echo "The version tag handles this commit."
+              build=false
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   verify:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     name: Check, lint, test, and build example (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-15"]') }}
 
     steps:
       - name: Checkout
@@ -30,7 +54,11 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
       - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.26
 
-      - run: blood pkg fetch --frozen
+      - name: Fetch and verify pinned packages
+        run: |
+          blood pkg fetch
+          git diff --exit-code HEAD -- package.lock
+          blood pkg fetch --frozen
       - run: just ci
       - name: Verify published README examples
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'

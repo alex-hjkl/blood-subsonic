@@ -13,6 +13,10 @@ the CI setup action and README together, then run `blood pkg update` and `just c
 
 ## Release
 
+Ordinary main pushes run Linux checks. Pull requests, manual runs and version
+tags also run on macOS. When main and a version tag arrive together, a short
+Linux job skips the branch build and leaves verification to the tag workflow.
+
 1. Run `just bump X.Y.Z`. Review the manifest and installation example, then commit.
 2. On clean main, run `just release`. It checks the version, runs local checks
    and tests, rejects an existing tag, then pushes main and the tag together.
