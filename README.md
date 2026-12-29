@@ -101,6 +101,11 @@ pub fn read_track(client: subsonic.Client, id: str)
 - **Offline files** — `open_download(id, .None)` returns a linear stream of the original file. To resume, pass `.Some(subsonic.ByteRange.from(offset))`. Append only after verifying HTTP 206 and the start of `content_range`. HTTP 200 means restart from zero.
 - **Ownership** — close the handle with `defer` or consume it with `read_all(max_bytes)?`, which closes it even on failure. Use only one of these approaches.
 
+On the development branch, use
+`client.cover_art(id, subsonic.CoverOptions { size: .Some(240), max_bytes: .Some(4194304) })?`
+to lower the response cap for one request. The client limit still applies.
+The original `fetch_cover_art` call remains available.
+
 ## API guide
 
 | Task | Methods and reference |
@@ -127,12 +132,25 @@ blood check
 blood lint
 blood test
 python3 tests/readme.py
-blood bench --samples 9 --warmup-ms 200 --min-ms 200 -k bench_search3
+blood bench --samples 9 --warmup-ms 200 --min-ms 200
 ```
 
-The default tests use HTTP stubs and a loopback server. The README check compiles the examples without connecting to a music server. The benchmarks decode synthetic responses with 100, 1,000 and 10,000 songs, excluding HTTP and fixture generation.
+The default tests use HTTP stubs and a loopback server. The README check compiles the examples without connecting to a music server. The benchmarks decode synthetic responses with 100, 1,000, 10,000 and 100,000 songs, excluding HTTP and fixture generation.
 
 With Navidrome 0.66.0 on PATH, run `python3 tests/navidrome.py`. Linux CI runs this isolated test with a generated silent WAV. It verifies discovery, search, full file transfer, range downloads, missing media and queue restoration in a fresh client.
+
+## Contributor commands
+
+With [just](https://just.systems), Python 3 and the build prerequisites installed,
+run `just setup` to fetch pinned packages and diagnose the environment. Run
+`just check`, `just test`, `just dev`, `just bench` or `just ci`. Use
+`just test -k TEXT` and `just test --failed` for short feedback loops.
+A sibling still-blood checkout can run `just test-local` against saved edits.
+
+For a release, run `just bump X.Y.Z`, review and commit the manifest and README,
+then run `just release-check`. On clean main, `just release` repeats verification,
+pushes main and the matching tag together, and publishes GitHub release notes
+using the authenticated GitHub CLI.
 
 ## License
 
