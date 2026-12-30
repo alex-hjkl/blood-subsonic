@@ -29,14 +29,15 @@ def check(tmp, published):
                 shutil.copy(path, lib)
         manifest = manifest.replace(source, '.Path { path: "../lib" }')
         manifest, grants = manifest.split("    grants:", 1)
-        (tmp / "workspace.blood").write_text('Workspace {\n    members: ["app", "lib"]\n    grants:' + grants)
+        pin = re.search(r'toolchain: "[^"]+"', (ROOT / "workspace.blood").read_text())[0]
+        (tmp / "workspace.blood").write_text(f'Workspace {{\n    {pin}\n    members: ["app", "lib"]\n    grants:' + grants)
         manifest += "}\n"
         shutil.copy(ROOT / "package.lock", tmp)
 
     (app / "package.blood").write_text(manifest)
     if published:
         subprocess.run(["blood", "pkg", "lock"], cwd=tmp, check=True)
-    prefix, block = main.split("provide { http.Client.Host } {", 1)
+    prefix, block = main.split("provide { tls.awslc.Sys, tls.awslc.Live, http.Client.Host } {", 1)
     body, suffix = block.rsplit("\n    }", 1)
     lan_main = prefix + lan.replace("// Client code goes here.", body.strip()) + suffix
     paging = (

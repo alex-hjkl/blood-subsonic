@@ -5,6 +5,7 @@ test "Navidrome fixture media transfer and queue roundtrip" {
         std.sys.Host,
         std.tasks.PoolTasks,
         http.DnsLookup,
+        tls.Disabled,
         http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }),
     } {
         let base = "http://127.0.0.1:PORT_NUMBER"

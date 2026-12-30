@@ -2,7 +2,7 @@
 
 A Blood client for the [OpenSubsonic](https://opensubsonic.github.io/docs/) and Subsonic REST APIs. Use it to browse a music library, manage playlists and queues, or feed audio to a player. Your application handles decoding and playback.
 
-Tested with **Blood 0.0.26** and **Navidrome 0.66.0**. Other Subsonic servers may support different extensions.
+Tested with **Blood 0.0.28** and **Navidrome 0.66.0**. Other Subsonic servers may support different extensions.
 
 ## Installation
 
@@ -14,12 +14,13 @@ Package {
     entry: "my_player.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
         Dep { name: "subsonic", source: .Git { url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v0.5.1" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
 }
 ```
@@ -34,7 +35,7 @@ Save this as `main.blood`. Set `SUBSONIC_URL`, `SUBSONIC_USER` and `SUBSONIC_PAS
 namespace my_player
 
 pub fn main() fails { subsonic.Error, std.sys.IoError } {
-    provide { http.Client.Host } {
+    provide { tls.awslc.Sys, tls.awslc.Live, http.Client.Host } {
         let client = subsonic.Client.connect(
             std.sys.Env.var("SUBSONIC_URL") ?? "",
             std.sys.Env.var("SUBSONIC_USER") ?? "",
@@ -62,7 +63,8 @@ To try the [included CLI](examples/browse_cli/main.blood) from this repository, 
 
 - `Client.connect` uses salted token authentication. For an API key, pass `Auth.api_key(key)` in `Config` to `Client.new`. Use `Auth.legacy_password` only with older servers over HTTPS.
 - `PostForm` moves JSON request parameters into the POST body. Media requests still use GET. Signed URLs contain credentials. Pass them through `subsonic.redact_url` before logging. Usernames, search terms and IDs may remain visible.
-- Blood's pre-alpha HTTP, TLS and cryptography implementations are unaudited. Use HTTPS even on private networks where possible.
+- The application chooses the TLS backend. These examples use `tls.awslc`, which links AWS-LC statically. Provide `tls.Disabled` instead when every request is plain HTTP, such as in loopback tests.
+- Blood's pre-alpha HTTP, TLS and cryptography packages are unaudited, including the AWS-LC binding. Use HTTPS even on private networks where possible.
 
 For LAN access, replace the `provide` block in `main` with the following and put the client code inside it. Set `allow_http` to `true` only for a trusted cleartext server such as `http://127.0.0.1:4533`.
 
@@ -71,6 +73,8 @@ provide {
     std.sys.Host,
     std.tasks.PoolTasks,
     http.DnsLookup,
+    tls.awslc.Sys,
+    tls.awslc.Live,
     http.Client.Reactor(http.ClientReactorConfig {
         allow_private_ips: true,
         allow_http: false,

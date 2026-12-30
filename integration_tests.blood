@@ -105,6 +105,7 @@ test "end-to-end loopback HTTP integration against mock OpenSubsonic server" {
         std.sys.Host,
         std.tasks.PoolTasks,
         http.DnsLookup,
+        tls.Disabled,
         http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }),
     } {
         let ch: std.sync.Channel<http.ServerHandle> = std.sync.Channel.new<http.ServerHandle>(1u64)
