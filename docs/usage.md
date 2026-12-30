@@ -21,7 +21,7 @@ pub fn read_track(client: subsonic.Client, id: str)
 - **Offline files** — `open_download(id, .None)` returns a linear stream of the original file. To resume, pass `.Some(subsonic.ByteRange.from(offset))`. Append only after verifying HTTP 206 and the start of `content_range`. HTTP 200 means restart from zero.
 - **Ownership** — close the handle with `defer` or consume it with `read_all(max_bytes)?`, which closes it even on failure. Use only one of these approaches.
 
-On the development branch, use
+Use
 `client.cover_art(id, subsonic.CoverOptions { size: .Some(240), max_bytes: .Some(4194304) })?`
 to lower the response cap for one request. The client limit still applies.
 The original `fetch_cover_art` call remains available.
@@ -56,7 +56,7 @@ path, suffix, bitrate, track and disc numbers, year, duration, starred timestamp
 and directory/video flags. Use `next()?` for full metadata. Both calls advance
 the same cursor and reject a repeated page even when its IDs are reordered.
 
-## Default options on the development branch
+## Default options
 
 For the common case call `client.song_pages()?`, `client.search3(query)?`,
 `client.stream_url(id)?`, `client.open_stream(id)?` or `client.cover_art(id)?`.
