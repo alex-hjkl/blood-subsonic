@@ -16,7 +16,7 @@ Package {
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
-        Dep { name: "subsonic", source: .Git { url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v0.5.1" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "subsonic", source: .Git { url: "https://github.com/alex-hjkl/blood-subsonic.git", tag: "v0.5.2" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
